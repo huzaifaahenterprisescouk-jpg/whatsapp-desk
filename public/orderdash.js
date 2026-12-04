@@ -190,7 +190,7 @@ async function odItemsAll(f) {
 }
 // a clean report of the DCs matching the filters, opened in a new window with the print dialog (choose "Save as PDF" there)
 async function odPrint(periodLabel, dLabel) {
-  const w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups for this site to print', true);
+  const w = (window.printHost ? printHost().w : window.open('', '_blank')); if (!w) return toast('Could not open the print preview', true);
   w.document.write('<p style="font:14px sans-serif;padding:24px">Preparing the report…</p>');
   try {
     const q = OD.q.trim(), r = await api('/track/search?q=' + encodeURIComponent(q.length >= 2 ? q : '') + '&' + odQuery() + '&all=1'), rs = r.results || [];

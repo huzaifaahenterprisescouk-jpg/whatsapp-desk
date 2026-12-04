@@ -1,5 +1,5 @@
 /* Recipient pickers (Send on WhatsApp / Send by email), contact suggestions in the mail "To" box,
-   and Gmail-style drag & drop of mail onto folders and labels. Loaded after mail.js. */
+   (drag & drop of mail onto folders and labels lives in mail.js). Loaded after mail.js. */
 
 // ---------- shared helpers ----------
 const AUTO_RE = /(no[-_.]?reply|do[-_.]?not[-_.]?reply|donotreply|mailer-daemon|postmaster|notification|notice|alerts?@|newsletter|newarrival|bounce|marketing|noreply)/i;
@@ -100,53 +100,5 @@ function sugShow(inp) {
   m.style.width = w + 'px'; m.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + 'px';
   const below = innerHeight - r.bottom, h = Math.min(m.offsetHeight, 330);
   m.style.top = (below > h + 12 ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + 'px';
-  m.onmousedown = e => { e.preventDefault(); const b = e.target.closest('button[data-e]'); if (!b) return; inp.value = b.dataset.e; sugHide(); inp.dispatchEvent(new Event('change')); setTimeout(() => { const n = inp.isConnected ? inp : document.querySelector('.cwin .chips-in input'); n && n.focus(); }, 0); };
+  m.onmousedown = e => { e.preventDefault(); const b = e.target.closest('button[data-e]'); if (!b) return; inp.value = b.dataset.e; sugHide(); inp.dispatchEvent(new Event('change')); setTimeout(() => { const n = inp.isConnected ? inp : document.querySelector('.cwin .chips-in input'); n && n.focus({ preventScroll: true }); }, 0); };
 }
-
-// ---------- drag a mail onto a folder or label, like Gmail ----------
-const DROP_NOPE = { sent: 'Sent', all: 'All mail', drafts: 'Drafts', scheduled: 'Scheduled', unassigned: 'Unassigned' };
-function wireDrag() {
-  $$('#grows .gr[data-id]').forEach(row => {
-    row.draggable = true;
-    row.ondragstart = e => {
-      const id = row.dataset.id, ids = S.mail.chk.has(id) ? [...S.mail.chk] : [id];
-      e.dataTransfer.setData('text/plain', 'mail:' + ids.join(',')); e.dataTransfer.effectAllowed = 'move'; row.classList.add('dragging');
-      const g = document.createElement('div'); g.className = 'dragghost'; const t = mthread(id);
-      g.textContent = ids.length > 1 ? `${ids.length} conversations` : (t ? (t.who + ' — ' + (t.subject || '(no subject)')).slice(0, 60) : 'Conversation');
-      document.body.appendChild(g); e.dataTransfer.setDragImage(g, 12, 12); setTimeout(() => g.remove(), 0);
-      S.mail.dragIds = ids; document.body.classList.add('maildrag');
-    };
-    row.ondragend = () => { row.classList.remove('dragging'); document.body.classList.remove('maildrag'); $$('.fl.dropok').forEach(x => x.classList.remove('dropok')); };
-  });
-}
-function wireDrop() {
-  const rail = $('#grail'); if (!rail) return;
-  const tgt = e => e.target.closest('.fl[data-f]');
-  rail.ondragover = e => { const b = tgt(e); if (!b || !(S.mail.dragIds || []).length) return; e.preventDefault(); e.dataTransfer.dropEffect = DROP_NOPE[b.dataset.f.replace(/^label:.*/, '')] ? 'none' : 'move'; $$('.fl.dropok', rail).forEach(x => x !== b && x.classList.remove('dropok')); b.classList.add('dropok'); };
-  rail.ondragleave = e => { const b = tgt(e); if (b && !b.contains(e.relatedTarget)) b.classList.remove('dropok'); };
-  rail.ondrop = async e => {
-    const b = tgt(e); if (!b) return; e.preventDefault(); b.classList.remove('dropok'); document.body.classList.remove('maildrag');
-    const ids = S.mail.dragIds || []; S.mail.dragIds = []; if (ids.length) await dropMail(b.dataset.f, ids);
-  };
-}
-async function dropMail(folder, ids) {
-  const th = ids.map(mthread).filter(Boolean); if (!th.length) return;
-  if (DROP_NOPE[folder]) return toast(`Mail can’t be moved into ${DROP_NOPE[folder]}`, true);
-  const pick = f => th.filter(f).map(t => t.id), n = th.length;
-  try {
-    if (folder.startsWith('label:')) {
-      const l = folder.slice(6), todo = th.filter(t => !(t.labels || []).includes(l)); if (!todo.length) return toast('Already in ' + l);
-      for (const t of todo) await mpost(t.id, 'label', { label: l, add: true });
-      S.mail.chk.clear(); await mreload(); return toast(`${n > 1 ? n + ' conversations' : 'Conversation'} labelled “${l}”`);
-    }
-    if (folder === 'inbox') { const r = pick(t => t.trashed || t.spam), o = pick(t => !t.trashed && !t.spam && t.status === 'resolved'); if (r.length) await tdo(r, 'restore'); if (o.length) await tdo(o, 'reopen'); if (!r.length && !o.length) toast('Already in the Inbox'); return; }
-    if (folder === 'star') { const s = pick(t => !t.starred); if (!s.length) return toast('Already starred'); await tdo(s, 'star'); return toast('Starred'); }
-    if (folder === 'important') { const s = pick(t => !t.important); if (!s.length) return toast('Already marked important'); for (const id of s) await mpost(id, 'important'); S.mail.chk.clear(); await mreload(); return toast('Marked important'); }
-    if (folder === 'done') { const s = pick(t => !t.trashed && !t.spam && t.status !== 'resolved'); if (!s.length) return toast('Already done'); return tdo(s, 'resolve'); }
-    if (folder === 'trash') { const s = pick(t => !t.trashed); if (!s.length) return toast('Already in the Bin'); return tdo(s, 'trash'); }
-    if (folder === 'spam') { const s = pick(t => !t.spam); if (!s.length) return toast('Already in Spam'); return tdo(s, 'spam'); }
-  } catch (e) { toast(e.message, true); }
-}
-{ const _gl = gmList, _gr = gmRail;
-  gmList = function () { _gl.apply(this, arguments); wireDrag(); };
-  gmRail = function () { _gr.apply(this, arguments); wireDrop(); }; }

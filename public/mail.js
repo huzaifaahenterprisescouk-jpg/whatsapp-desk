@@ -97,7 +97,7 @@ const mthread = id => S.mail.threads.find(t => t.id === id) || S.mail.arch.rows.
 let archT = 0, archSeq = 0;
 function archiveLoad(q, now) {
   clearTimeout(archT); const seq = ++archSeq; q = String(q || '').trim(); S.mail.arch.loading = true;
-  const show = () => { if (S.view === 'mail' && $('#grail') && !S.mail.sel) gmList(); };
+  const show = () => { if (S.view === 'mail' && $('#grail') && !S.mail.sel) gmList(); if (document.querySelector('.gm-sug') && document.activeElement === $('#mq')) { const at = msugAt; msugShow(); if (at >= 0 && at < msugItems.length) { msugAt = at; const rs = document.querySelectorAll('.gm-sug .si'); rs[at] && rs[at].classList.add('on'); } } };
   archT = setTimeout(async () => {
     try { const r = await api('/mailbox/archive?q=' + encodeURIComponent(q)); if (seq !== archSeq) return; Object.assign(S.mail.arch, { rows: r.rows || [], capped: !!r.capped, missing: !!r.missing, days: r.keepDays || 365 }); }
     catch (e) { if (seq === archSeq) toast(e.message, true); }
@@ -108,7 +108,22 @@ const mpost = async (id, a, body) => { const r = await api(`/mailbox/${id}/${a}`
 const COLORS = ['#d93025', '#1a73e8', '#188038', '#e37400', '#9334e6', '#c5221f', '#0b8043', '#a142f4', '#e8710a', '#12b5cb', '#d01884', '#5f6368'];
 const hue = s => COLORS[[...String(s || '?')].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
 const mav = (name, email, cls = '') => `<span class="mav ${cls}" style="background:${hue(email || name)}">${esc(initials(name || email || '?'))}</span>`;
-const addrList = l => (l || []).map(a => esc(a.name ? `${a.name} <${a.email}>` : a.email)).join(', ');
+const addrList = l => (l || []).map(a => `<span class="ad" data-em="${esc(a.email)}" data-nm="${esc(a.name || '')}">${esc(a.name ? `${a.name} <${a.email}>` : a.email)}</span>`).join(', ');
+function mailCopy(t, msg) {
+  const ok = () => toast(msg || 'Copied');
+  try { navigator.clipboard.writeText(t).then(ok, () => legacy()); } catch { legacy(); }
+  function legacy() { const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); ok(); } catch {} a.remove(); }
+}
+const addrFull = (n, e) => n && n.toLowerCase() !== String(e).toLowerCase() ? `${n} <${e}>` : e;
+function addrMenu(ev, name, email) {
+  ev.preventDefault(); ev.stopPropagation();
+  const a = { getBoundingClientRect: () => ({ left: ev.clientX, bottom: ev.clientY, top: ev.clientY, right: ev.clientX }) };
+  gmenu(a, [{ t: 'Copy email address', f: () => mailCopy(email, 'Email address copied') }, ...(name ? [{ t: 'Copy name and address', f: () => mailCopy(addrFull(name, email), 'Copied') }] : [])]);
+}
+document.addEventListener('contextmenu', e => {
+  const ad = e.target.closest && e.target.closest('.ad[data-em]'); if (ad && !(window.getSelection && String(getSelection()).trim())) return addrMenu(e, ad.dataset.nm, ad.dataset.em);
+  const em = e.target.closest && e.target.closest('.mt .em'); if (em) { const t = em.textContent.replace(/^<|>$/g, ''); if (t.includes('@')) addrMenu(e, '', t); }
+}, true);
 const nameOf = a => (a && (a.name || a.email)) || '';
 function mDate(ts, long) {
   const d = new Date(ts), n = new Date(), tm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -151,6 +166,24 @@ function inFolder(t, f) {
   return true;
 }
 const qparts = str => { const out = []; String(str || '').replace(/(-?)"([^"]+)"|(\S+)/g, (_, n, q, w) => { out.push(q !== undefined ? { neg: !!n, t: q } : w.length > 1 && w[0] === '-' ? { neg: true, t: w.slice(1) } : { neg: false, t: w }); }); return out; };
+// ---------- Gmail-style highlight of the words you searched for (list rows, subject, mail body) ----------
+function hlTerms(q) {
+  q = q === undefined ? (S.mail && S.mail.q) : q; const out = new Set();
+  qparts(q).forEach(k => {
+    if (k.neg || !k.t) return; let t = k.t.replace(/^"|"$/g, '');
+    const m = /^([a-z_]+):(.*)$/i.exec(t);
+    if (m) { if (!['from', 'to', 'subject', 'cc', 'bcc', 'filename'].includes(m[1].toLowerCase())) return; t = m[2].replace(/^"|"$/g, ''); if (t.toLowerCase() === 'me') return; }
+    else if (t === 'OR' || t === 'AND') return;
+    t = t.trim(); if (t.length >= 2) out.add(t);
+  });
+  return [...out].sort((a, b) => b.length - a.length);
+}
+const hlRe = ts => ts && ts.length ? new RegExp('(' + ts.map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi') : null;
+// escaped HTML of txt with every searched word wrapped in <mark class="shl">
+function hlh(txt, ts) {
+  txt = String(txt == null ? '' : txt); const re = hlRe(ts || hlTerms()); if (!re) return esc(txt);
+  return txt.split(re).map((p, i) => i % 2 ? `<mark class="shl">${esc(p)}</mark>` : esc(p)).join('');
+}
 const INMAP = { inbox: 'inbox', starred: 'star', star: 'star', sent: 'sent', done: 'done', archive: 'done', trash: 'trash', bin: 'trash', spam: 'spam', important: 'important', all: 'all', anywhere: 'all' };
 function matchQuery(t, q) {
   if (!q) return true; let rest = q.toLowerCase();
@@ -177,7 +210,7 @@ function remoteSearch(now) {
   if (!q) return;
   S.mail.searching = true;
   const live = () => seq === remoteSeq && S.mail.q.trim() === q, acc = S.mail.acc ? '&acc=' + encodeURIComponent(S.mail.acc) : '';
-  const show = () => { if (S.view === 'mail' && $('#grail') && !S.mail.sel) gmList(); };
+  const show = () => { if (S.view === 'mail' && $('#grail') && !S.mail.sel) gmList(); if (document.querySelector('.gm-sug') && document.activeElement === $('#mq')) { const at = msugAt; msugShow(); if (at >= 0 && at < msugItems.length) { msugAt = at; const rs = document.querySelectorAll('.gm-sug .si'); rs[at] && rs[at].classList.add('on'); } } };
   remoteT = setTimeout(async () => {
     try {
       const l = await api('/mailbox/search?mode=local&q=' + encodeURIComponent(q) + acc); if (!live()) return;
@@ -240,20 +273,31 @@ function msugBuild() {
     for (const c of contactsFor(f).slice(0, 4)) put(c.name || c.email, c.name ? c.email : '', `from:${c.email}`, true, { person: c.email, pre: 'From' });
     for (const r of getRecent().filter(r => r.toLowerCase().startsWith(v.toLowerCase()) && r !== v).slice(0, 3)) out.push({ label: r, recent: true, value: r, go: true });
   }
-  return out.slice(0, 10);
+  // like Gmail: the search itself, then the mails that match it (subject + people + date), then "All search results"
+  const hits = (kv ? [] : visible().slice(0, 5)).map(t => ({ thread: t, value: v, go: true }));
+  const head2 = v.trim() ? [{ label: v.trim(), recent: true, value: v.trim(), go: true, typed: true }] : [];
+  const ops = out.filter(x => !x.typed).slice(0, 4);
+  return [...head2, ...hits, ...(hits.length ? [] : ops.filter(x => !x.recent)), ...(v.trim() ? [{ foot: true, label: `All search results for "${v.trim()}"`, value: v.trim(), go: true }] : [])];
 }
 function msugShow() {
   const inp = $('#mq'); if (!inp || document.activeElement !== inp) return; const box = inp.closest('.gm-search'), old = document.querySelector('.gm-sug'); if (old) old.remove();
   msugItems = msugBuild(); msugAt = -1; if (!msugItems.length) return;
   const el = document.createElement('div'); el.className = 'gm-sug';
-  el.innerHTML = msugItems.map((x, i) => `<div class="si" data-i="${i}">${x.recent ? `<span class="sic">${ic('clock')}</span>` : x.dot ? `<span class="sic"><i class="dot" style="background:${x.dot}"></i></span>` : x.person ? mav(x.label, x.person, 'sm') : `<span class="sic">${ic('search')}</span>`}<span class="sl">${x.pre ? `<em>${x.pre}:</em> ` : ''}${esc(x.label)}</span>${x.hint ? `<span class="sh">${esc(x.hint)}</span>` : ''}${x.recent ? `<button class="ib sm sx" data-x="${i}" title="Remove from recent searches">${ic('x')}</button>` : ''}</div>`).join('');
+  const hl = txt => { const ws = qparts(inp.value).filter(k => !k.neg && k.t && !/^[a-z_]+:/i.test(k.t)).map(k => k.t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')); let h = esc(txt || ''); if (ws.length) h = h.replace(new RegExp('(' + ws.join('|') + ')', 'gi'), '<b>$1</b>'); return h; };
+  const chips = [['has:attachment', 'Has attachment'], ['newer_than:7d', 'Last 7 days'], ['from:me', 'From me']];
+  const rowH = (x, i) => x.thread ? `<div class="si mrow" data-i="${i}"><span class="sic">${ic('mail')}</span><span class="sl2"><span class="s1">${hl(x.thread.subject || '(no subject)')}</span><span class="s2">${esc((x.thread.people || []).map(p => p.name).join(', ') || x.thread.who || '')}</span></span><span class="sd">${esc(fmtTime(x.thread.updatedAt))}</span></div>`
+    : x.foot ? `<div class="si foot" data-i="${i}"><span class="sic">${ic('search')}</span><span class="sl">${esc(x.label)}</span><span class="sh">Press ENTER</span></div>`
+    : x.typed ? `<div class="si" data-i="${i}"><span class="sic">${ic('clock')}</span><span class="sl">${hl(x.label)}</span></div>`
+    : `<div class="si" data-i="${i}">${x.recent ? `<span class="sic">${ic('clock')}</span>` : x.dot ? `<span class="sic"><i class="dot" style="background:${x.dot}"></i></span>` : x.person ? mav(x.label, x.person, 'sm') : `<span class="sic">${ic('search')}</span>`}<span class="sl">${x.pre ? `<em>${x.pre}:</em> ` : ''}${esc(x.label)}</span>${x.hint ? `<span class="sh">${esc(x.hint)}</span>` : ''}${x.recent ? `<button class="ib sm sx" data-x="${i}" title="Remove from recent searches">${ic('x')}</button>` : ''}</div>`;
+  const show0 = msugItems.some(x => x.typed || x.thread || x.foot);
+  el.innerHTML = (show0 ? `<div class="sfil">${chips.map(([q, l]) => `<button type="button" class="sfb" data-q="${q}">${l}</button>`).join('')}</div>` : '') + msugItems.map(rowH).join('');
   el.onmousedown = e => e.preventDefault(); // keep the focus in the box
-  el.onclick = e => { const x = e.target.closest('[data-x]'); if (x) { delRecent(msugItems[+x.dataset.x].label); msugShow(); return; } const r = e.target.closest('.si'); if (r) msugPick(msugItems[+r.dataset.i]); };
+  el.onclick = e => { const fb = e.target.closest('.sfb'); if (fb) { const cur = inp.value.trim(); if (!cur.includes(fb.dataset.q)) { inp.value = (cur + ' ' + fb.dataset.q).trim(); msugApply(inp.value, true); addRecent(inp.value); } msugClose(); inp.blur(); return; } const x = e.target.closest('[data-x]'); if (x) { delRecent(msugItems[+x.dataset.x].label); msugShow(); return; } const r = e.target.closest('.si'); if (r) msugPick(msugItems[+r.dataset.i]); };
   const r = box.getBoundingClientRect(); // lives on <body>, above every panel, so nothing can cover it
   el.style.cssText = `left:${r.left}px;top:${r.bottom + 4}px;width:${r.width}px`; document.body.appendChild(el);
 }
 function msugPick(x) {
-  const inp = $('#mq'); inp.value = x.value; msugClose();
+  const inp = $('#mq'); if (x.thread) { addRecent(x.value); msugClose(); inp.blur(); openMail(x.thread.id); return; } inp.value = x.value; msugClose();
   if (x.go) { msugApply(x.value, true); addRecent(x.value); inp.blur(); } else { msugApply(x.value); inp.focus(); inp.setSelectionRange(x.value.length, x.value.length); msugShow(); }
 }
 function searchBoxWire(doSearch) {
@@ -267,13 +311,22 @@ function searchBoxWire(doSearch) {
   };
 }
 
+// ---------- the mailbox you picked in the top bar stays picked (per person, on this computer) until you change it ----------
+const accKey = () => 'mailAcc:' + (S.me ? S.me.id : '');
+function accSave() { try { localStorage.setItem(accKey(), S.mail.acc || ''); } catch {} }
+function accRestore() {
+  if (S.mail.accInit) return; S.mail.accInit = true; // only once per page load: after that, the person's own choice in this session wins
+  let v = null; try { v = localStorage.getItem(accKey()); } catch {}
+  if (v === null) return; S.mail.acc = v && S.mail.accounts.some(a => a.id === v) ? v : ''; const el = $('#macc'); if (el) el.value = S.mail.acc;
+}
+
 // ---------- screen ----------
 // The mail page opens at once: the frame is drawn straight away (with the mail already loaded last time, if any) and the
 // mailbox, drafts, scheduled list, theme and signature are fetched together in the background, then the list is refreshed.
 function viewMail() {
   const first = !S.mail.loaded;
   mailScreen(); if (first) { const m = $('#gmain'); if (m) m.innerHTML = `<div class="empty"><div><div class="big">${ic('mail')}</div><b>Loading your mail…</b></div></div>`; }
-  const gotMail = api('/mailbox').then(d => { S.mail.threads = d.threads; S.mail.accounts = d.accounts; S.mail.defAcc = d.defaultAccount || ''; S.mail.labels = d.labels || []; S.mail.perms = d.perms || {}; S.mail.loaded = true; }).catch(e => toast(e.message, true));
+  const gotMail = api('/mailbox').then(d => { S.mail.threads = d.threads; S.mail.accounts = d.accounts; S.mail.defAcc = d.defaultAccount || ''; S.mail.labels = d.labels || []; S.mail.perms = d.perms || {}; S.mail.loaded = true; accRestore(); }).catch(e => toast(e.message, true));
   loadTheme().then(() => { if (S.view === 'mail' && $('#gm')) { applyTheme(); applyBg(); } }).catch(() => {}); loadSig();
   Promise.all([gotMail, loadExtra()]).then(() => {
     if (S.view !== 'mail' || !$('#gm')) return; // the person already went to another page
@@ -298,7 +351,7 @@ function mailScreen() {
   $('#mq').oninput = e => { doSearch(e.target.value); msugShow(); };
   $('#mclr').onclick = () => { $('#mq').value = ''; doSearch('', true); $('#mq').focus(); msugShow(); };
   searchBoxWire(doSearch);
-  if ($('#macc')) $('#macc').onchange = e => { S.mail.acc = e.target.value; S.mail.page = 0; gmRender(); };
+  if ($('#macc')) $('#macc').onchange = e => { S.mail.acc = e.target.value; S.mail.page = 0; accSave(); gmRender(); };
   if (isAdmin()) {
     $('#msync').onclick = async e => { const b = e.currentTarget; b.classList.add('spin'); try { const r = await api('/mailbox/sync', { method: 'POST' }); toast(r.error ? r.error : r.added ? `${r.added} new email${r.added > 1 ? 's' : ''}` : 'Up to date', !!r.error); await mreload(); } catch (err) { toast(err.message, true); } b.classList.remove('spin'); };
     $('#mcfg').onclick = mailSettings; $('#mrul').onclick = rulesModal;
@@ -326,6 +379,7 @@ function gmRail() {
     <button class="fl" id="gmore" title="${moreOn ? 'Less' : 'More'}">${ic(moreOn ? 'chevU' : 'chevD')}<span class="fn">${moreOn ? 'Less' : 'More'}</span></button>
     ${moreOn ? more.map(row).join('') + `<button class="fl" id="gmanage" title="Manage labels">${ic('cog')}<span class="fn">Manage labels</span></button>${canMakeLabel() ? `<button class="fl" id="gnl2" title="Create new label">${ic('plus')}<span class="fn">Create new label</span></button>` : ''}` : ''}
     <button class="fl" id="gsig" title="My signature">${ic('edit')}<span class="fn">My signature</span></button>
+    <button class="fl" id="gam" title="My auto reply">${ic('spark')}<span class="fn">My auto reply</span></button>
     ${S.mail.accounts.length > 1 ? `<button class="fl" id="gdef" title="Which mailbox new messages are sent from">${ic('mail')}<span class="fn">My default sender</span></button>` : ''}
     ${mperm('filters') ? `<button class="fl" id="gflt" title="Filters">${ic('filter')}<span class="fn">Filters</span></button>` : ''}
     <div class="lbh"><span>Labels</span><span><button class="ib sm" id="glm" title="Manage labels">${ic('cog')}</button>${canMakeLabel() ? `<button class="ib sm" id="gnl" title="Create new label">${ic('plus')}</button>` : ''}</span></div>
@@ -334,7 +388,7 @@ function gmRail() {
   railDropWire();
   $('#gcomp').onclick = () => compose();
   $('#gmore').onclick = () => { S.mail.more = !moreOn; gmRail(); };
-  $('#gsig').onclick = sigModal; if ($('#gdef')) $('#gdef').onclick = defSenderModal; if ($('#gflt')) $('#gflt').onclick = manageFilters; $('#glm').onclick = manageLabels;
+  $('#gsig').onclick = sigModal; if ($('#gam')) $('#gam').onclick = () => typeof amMyModal === 'function' && amMyModal(); if ($('#gdef')) $('#gdef').onclick = defSenderModal; if ($('#gflt')) $('#gflt').onclick = manageFilters; $('#glm').onclick = manageLabels;
   if ($('#gnl')) $('#gnl').onclick = newLabel; if ($('#gnl2')) { $('#gnl2').onclick = newLabel; $('#gmanage').onclick = manageLabels; }
   $('#grail').onclick = e => { const b = e.target.closest('.fl[data-f]'); if (!b) return; S.mail.folder = b.dataset.f; S.mail.q = ''; $('#mq').value = ''; if (b.dataset.f === 'archive') archiveLoad('', true); $('#mclr').hidden = true; S.mail.sel = null; S.mail.page = 0; S.mail.chk.clear(); S.mail.drawer = false; $('#gm').classList.remove('drawer'); gmRender(); };
 }
@@ -404,13 +458,13 @@ function gmQueue() {
 }
 function rowHtml(t) {
   const on = S.mail.chk.has(t.id), a = agent(t.agentId), rest = ' – ' + t.snippet;
-  const ats = (t.atts || []).slice(0, 3).map((f, n) => `<span class="attc" data-att="${n}" title="${esc(f.name)} — click to open"><i class="attx" style="--c:${/\.(xls[bxm]?|csv|tsv)$/i.test(f.name) ? KCOL.sheet : KCOL[fileKind(f.name, f.type)] || '#5f6368'}">${esc(mailExtOf(f.name))}</i><span class="attn">${esc(f.name)}</span></span>`).join('') + ((t.attTotal || 0) > 3 ? `<span class="attc attm" data-att="3" title="Show the other attachments">+${t.attTotal - 3}</span>` : '');
+  const ats = (t.atts || []).slice(0, 3).map((f, n) => `<span class="attc" data-att="${n}" title="${esc(f.name)} — click to open">${fileIcon(f.name, f.type)}<span class="attn">${esc(f.name)}</span></span>`).join('') + ((t.attTotal || 0) > 3 ? `<span class="attc attm" data-att="3" title="Show the other attachments">+${t.attTotal - 3}</span>` : '');
   const age = t.newAt ? Date.now() - t.newAt : 1e9, fresh = age < 7000 && t.unread;
   return `<div ${fresh ? `style="animation-delay:-${age}ms"` : ''} class="gr ${fresh ? 'fresh' : ''} ${t.unread ? 'un' : ''} ${on ? 'on' : ''} ${S.mail.cur === t.id ? 'cur' : ''} ${ats ? 'hasatt' : ''}" data-id="${t.id}" draggable="true">
     <span class="cb"><input type="checkbox" ${on ? 'checked' : ''} tabindex="-1"><i></i></span>
     <button class="gst ${t.starred ? 'on' : ''}" title="${t.starred ? 'Starred' : 'Not starred'}">${ic('star')}</button>
     ${t.important ? `<span class="imp" title="Important">${ic('imp')}</span>` : ''}<span class="gwho" title="${esc((t.people || []).map(p => p.name).join(', '))}">${whoHtml(t)}${t.count > 1 ? ` <em>${t.count}</em>` : ''}</span>
-    <span class="gsub">${t.orgName ? `<span class="chip org">${esc(t.orgName)}</span>` : ''}${(t.labels || []).slice(0, 3).map(l => `<span class="chip" style="--c:${hue(l)}">${esc(l)}</span>`).join('')}<b>${esc(t.subject || '(no subject)')}</b><span class="sn">${esc(rest)}</span></span>
+    <span class="gsub">${t.orgName ? `<span class="chip org">${esc(t.orgName)}</span>` : ''}${(t.labels || []).slice(0, 3).map(l => `<span class="chip" style="--c:${hue(l)}">${esc(l)}</span>`).join('')}<b>${hlh(t.subject || '(no subject)')}</b><span class="sn">${hlh(rest)}</span></span>
     ${a && a.id !== S.me.id ? `<span class="who-a" title="Handled by ${esc(a.name)}">${avatar(a, 'sm')}</span>` : ''}${t.hasFiles ? `<span class="gcl">${ic('clip')}</span>` : ''}
     <span class="gdt">${fmtTime(t.updatedAt)}</span>
     ${ats ? `<div class="gatt">${ats}</div>` : ''}
@@ -459,10 +513,11 @@ function railDropWire() {
 async function dropMail(f, ids) {
   const k = dropKind(f), th = ids.map(mthread).filter(t => t && !t.archived); if (!k || !th.length) return;
   if (k === 'label') {
-    const l = f.slice(6), hide = ['inbox', 'unassigned'].includes(S.mail.folder), name = th.length > 1 ? `${th.length} conversations` : 'Conversation';
-    th.forEach(t => { t.labels = [...new Set([...(t.labels || []), l])]; if (hide && t.status === 'open') t.status = 'resolved'; });
-    S.mail.chk.clear(); S.mail.sel = null; keepScroll(gmRender); toast(`${name} moved to “${l}”${hide ? ' — removed from the Inbox' : ''}`);
-    try { await Promise.all(th.map(t => mpost(t.id, 'label', { label: l, add: true, hide }))); } catch (err) { toast(err.message, true); mreload().catch(() => {}); }
+    // dragged into a label = "Move to": it leaves the Inbox and shows only under the label (from any list, not only the Inbox view: search results, All mail, Starred ...)
+    const l = f.slice(6), name = th.length > 1 ? `${th.length} conversations` : 'Conversation', hid = new Set(th.filter(t => t.status === 'open').map(t => t.id));
+    th.forEach(t => { t.labels = [...new Set([...(t.labels || []), l])]; if (hid.has(t.id)) t.status = 'resolved'; });
+    S.mail.chk.clear(); S.mail.sel = null; keepScroll(gmRender); toast(`${name} moved to “${l}”${hid.size ? ' — removed from the Inbox' : ''}`);
+    try { await Promise.all(th.map(t => mpost(t.id, 'label', { label: l, add: true, hide: hid.has(t.id) }))); } catch (err) { toast(err.message, true); mreload().catch(() => {}); }
     return;
   }
   const idl = pick => th.filter(pick).map(t => t.id), go = async (l, a) => { if (l.length) await tdo(l, a); };
@@ -503,23 +558,26 @@ const linkText = s => esc(s).replace(URL_RE, u => `<a href="${/^www\./i.test(u) 
 function darkSurface() { const d = document.createElement('div'); d.style.cssText = 'position:absolute;visibility:hidden;color:var(--surface)'; document.body.appendChild(d); const c = (getComputedStyle(d).color.match(/\d+(\.\d+)?/g) || [255, 255, 255]).map(Number); d.remove(); return (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) < 128; }
 // the names in a conversation row: everyone who wrote (first names when there are several, like Gmail), the person with a new mail in bold
 function whoHtml(t) {
-  if (t.sent && !t.unread && t.count && S.mail.folder === 'sent') return esc('To: ' + t.who);
-  const ps = t.people || []; if (!ps.length) return esc(t.who);
+  if (t.sent && !t.unread && t.count && S.mail.folder === 'sent') return hlh('To: ' + t.who);
+  const ps = t.people || []; if (!ps.length) return hlh(t.who);
   const nm0 = p => p.name !== 'me' ? (p.name.includes(',') ? p.name.split(',')[0] : p.name.split(/\s+/)[0]) : p.name;
-  if ((t.nPeople || ps.length) > 2 && t.firstWho && ps.length) { const f = t.firstWho, l = ps[ps.length - 1]; return `<span class="${f.unread ? 'pn' : ''}">${esc(nm0(f))}</span> .. <span class="${l.unread ? 'pn' : ''}">${esc(nm0(l))}</span>`; } // 3+ people: first .. last, like Gmail
+  if ((t.nPeople || ps.length) > 2 && t.firstWho && ps.length) { const f = t.firstWho, l = ps[ps.length - 1]; return `<span class="${f.unread ? 'pn' : ''}">${hlh(nm0(f))}</span> .. <span class="${l.unread ? 'pn' : ''}">${hlh(nm0(l))}</span>`; } // 3+ people: first .. last, like Gmail
   const nm = p => ps.length > 1 && p.name !== 'me' ? (p.name.includes(',') ? p.name.split(',')[0] : p.name.split(/\s+/)[0]) : p.name;
-  return ps.map(p => `<span class="${p.unread ? 'pn' : ''}">${esc(nm(p))}</span>`).join(', ');
+  return ps.map(p => `<span class="${p.unread ? 'pn' : ''}">${hlh(nm(p))}</span>`).join(', ');
 }
 function mailFrame(m) {
   const n = Math.random().toString(36).slice(2), load = S.mail.img.has(m.id), dark = darkSurface();
+  const hre = hlRe(hlTerms()), hts = JSON.stringify(hre ? hre.source : '').replace(/</g, '\\u003c');
   const csp = `default-src 'none'; img-src data: ${load ? 'https: http:' : ''}; style-src 'unsafe-inline'; font-src data:; script-src 'nonce-${n}'`;
-  const doc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>html,body{margin:0;background:transparent}body{${dark ? 'filter:invert(1) hue-rotate(180deg);' : ''}font:14px/1.5 Arial,sans-serif;color:#222;word-break:break-word;overflow-y:hidden}${dark ? 'img{filter:hue-rotate(180deg) invert(1)}' : ''}a{color:#1155cc}img{max-width:100%;height:auto}blockquote{margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex}</style>${m.html}<script nonce="${n}">
+  const doc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>html,body{margin:0;background:transparent}body{${dark ? 'filter:invert(1) hue-rotate(180deg);' : ''}font:14px/1.5 Arial,sans-serif;color:#222;overflow-wrap:break-word;overflow-y:hidden;overflow-x:auto}td,th{word-break:normal;overflow-wrap:normal}table{max-width:none}${dark ? 'img{filter:hue-rotate(180deg) invert(1)}' : ''}a{color:#1155cc}mark.shl{background:#fde293;color:#202124;border-radius:2px;padding:0}img{max-width:100%;height:auto}blockquote{margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex}</style>${m.html}<script nonce="${n}">
 const re=${URL_RE.toString()};
 try{const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),ns=[];let x;while(x=w.nextNode()){if(!x.parentElement.closest('a,style,script,textarea')&&/(https?:[/][/]|www[.])/i.test(x.nodeValue))ns.push(x)}
 for(const t of ns){const s=t.nodeValue,f=document.createDocumentFragment();let last=0;for(const mm of s.matchAll(new RegExp(re.source,'gi'))){const u=mm[0];f.append(s.slice(last,mm.index));const a=document.createElement('a');a.href=(/^www[.]/i.test(u)?'https://':'')+u;a.target='_blank';a.rel='noopener noreferrer';a.textContent=u;f.append(a);last=mm.index+u.length}f.append(s.slice(last));t.replaceWith(f)}}catch(e){}
-const p=()=>parent.postMessage({mh:'${m.id}',h:document.documentElement.scrollHeight},'*');addEventListener('load',p);new ResizeObserver(p).observe(document.body);p()<\/script>`;
+try{const HS=${hts};if(HS){const rx=new RegExp(HS,'gi'),w2=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),ns2=[];let y;while(y=w2.nextNode()){if(y.nodeValue.trim()&&!y.parentElement.closest('style,script,textarea,title,mark'))ns2.push(y)}
+for(const t of ns2){const s=t.nodeValue;rx.lastIndex=0;if(!rx.test(s))continue;rx.lastIndex=0;const parts=s.split(rx),f=document.createDocumentFragment();parts.forEach((pt,i)=>{if(i%2){const k=document.createElement('mark');k.className='shl';k.textContent=pt;f.append(k)}else if(pt)f.append(pt)});t.replaceWith(f)}}}catch(e){}
+const p=()=>parent.postMessage({mh:'${m.id}',h:document.documentElement.scrollHeight+(document.documentElement.scrollWidth>document.documentElement.clientWidth+1?18:0)},'*');addEventListener('load',p);new ResizeObserver(p).observe(document.body);p()<\/script>`;
   const remote = !load && /<img[^>]+src\s*=\s*["']?https?:/i.test(m.html);
-  return `${remote ? `<div class="gpic">Images in this message are hidden. <a href="#" data-img="${m.id}">Display images below</a></div>` : ''}<iframe class="mframe" data-id="${m.id}" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" srcdoc="${esc(doc)}" allowtransparency="true" scrolling="no" style="width:100%;border:0;background:transparent;color-scheme:light;height:140px;display:block"></iframe>`;
+  return `${remote ? `<div class="gpic">Images in this message are hidden. <a href="#" data-img="${m.id}">Display images below</a></div>` : ''}<iframe class="mframe" data-id="${m.id}" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" srcdoc="${esc(doc)}" allowtransparency="true" style="width:100%;border:0;background:transparent;color-scheme:light;height:140px;display:block"></iframe>`;
 }
 window.addEventListener('message', e => { const d = e.data; if (!d || !d.mh) return; const f = $(`.mframe[data-id="${d.mh}"]`); if (f && e.source === f.contentWindow) f.style.height = Math.min(+d.h + 2, 20000) + 'px'; });
 
@@ -553,7 +611,7 @@ function gmThread0() {
       ${t.trashed || t.spam ? `<button class="ib" id="mrstr" title="${t.spam ? 'Not spam' : 'Restore'}">${ic('restore')}</button>${t.trashed ? `<button class="ib" id="mpg" title="Delete forever">${ic('trash')}</button>` : ''}` : `<button class="ib" id="mrs" title="${t.status === 'resolved' ? 'Move to inbox' : 'Done (archive)'}">${ic('archive')}</button><button class="ib" id="msp" title="Report spam">${ic('spamI')}</button><button class="ib" id="mdl" title="Delete">${ic('bin')}</button>`}<button class="ib" id="mun" title="Mark as unread">${ic('mail')}</button><button class="ib ${t.important ? 'impon' : ''}" id="mim" title="${t.important ? 'Marked important' : 'Mark as important'}">${ic('imp')}</button><button class="ib" id="mal" title="Label as">${ic('label')}</button>
       ${isAdmin() || t.agentId === S.me.id ? `<button class="ib" id="mas" title="Hand over to…">${ic('user')}</button>` : ''}${isAdmin() ? `<button class="ib" id="mfl" title="Always send mail like this to a team member…">${ic('label')}</button>` : ''}${mperm('filters') ? `<button class="ib" id="mff" title="Filter messages like this">${ic('filter')}</button>` : ''}<button class="ib" id="mpr" title="Print">${ic('print')}</button>
       <span class="sp"></span><span class="pg">${idx >= 0 ? `${idx + 1} of ${vis.length}` : ''}</span><button class="ib" id="mnw" title="Newer" ${idx > 0 ? '' : 'disabled'}>${ic('chevL')}</button><button class="ib" id="mol" title="Older" ${idx >= 0 && idx < vis.length - 1 ? '' : 'disabled'}>${ic('chevR')}</button></div>
-    <div class="gm-read" id="gread" tabindex="-1"><div class="rh"><h2>${esc(t.subject || '(no subject)')}</h2>${(t.labels || []).map(l => `<span class="chip" style="--c:${hue(l)}">${esc(l)}<a href="#" data-rl="${esc(l)}" title="Remove label">×</a></span>`).join('')}${t.orgName ? `<span class="chip org">${esc(t.orgName)}</span>` : ''}<span class="rs"><button class="gst ${t.starred ? 'on' : ''}" id="mst" title="Star (syncs to Gmail)">${ic('star')}</button></span></div>
+    <div class="gm-read" id="gread" tabindex="-1"><div class="rh"><h2>${hlh(t.subject || '(no subject)')}</h2>${(t.labels || []).map(l => `<span class="chip" style="--c:${hue(l)}">${esc(l)}<a href="#" data-rl="${esc(l)}" title="Remove label">×</a></span>`).join('')}${t.orgName ? `<span class="chip org">${esc(t.orgName)}</span>` : ''}<span class="rs"><button class="gst ${t.starred ? 'on' : ''}" id="mst" title="Star (syncs to Gmail)">${ic('star')}</button></span></div>
       <div class="hint rmeta">${S.mail.accounts.length > 1 ? esc(t.accountLabel) + ' · ' : ''}Handled by ${a ? esc(a.name) : 'nobody yet'}${t.via ? ' (matched ' + esc(t.via) + ')' : ''} · ${t.count} message${t.count === 1 ? '' : 's'}</div>
       ${ms.length ? ms.map(m => msgHtml(m, tok)).join('') : '<div class="hint" style="padding:24px">Loading…</div>'}
       <div class="rbtns" id="rbtns">${S.mail.reply ? '' : replyBtnsHtml()}</div><div id="rbox"></div></div>`;
@@ -563,7 +621,7 @@ function gmThread0() {
     const pv = e.target.closest('[data-pv]'); if (pv && !e.target.closest('[data-dl]')) { e.preventDefault(); previewMail(pv.dataset.pv, +pv.dataset.i); return; }
     const im = e.target.closest('[data-img]'); if (im) { e.preventDefault(); S.mail.img.add(im.dataset.img); const y = $('#gread').scrollTop; gmThread(); $('#gread').scrollTop = y; return; }
     const rl = e.target.closest('[data-rl]'); if (rl) { e.preventDefault(); const lab = rl.dataset.rl; t.labels = (t.labels || []).filter(x => x !== lab); rl.closest('.chip').remove(); gmRail(); mpost(t.id, 'label', { label: lab, add: false }).catch(x => { toast(x.message, true); mreload(); }); return; }
-    const hd = e.target.closest('[data-tg]'); if (hd && !e.target.closest('a,button,.dt')) { const id = hd.dataset.tg; S.mail.open.has(id) ? S.mail.open.delete(id) : S.mail.open.add(id); const y = $('#gread').scrollTop; gmThread(); $('#gread').scrollTop = y; return; }
+    const hd = e.target.closest('[data-tg]'); if (hd && !e.target.closest('a,button,.dt,.mdet,.mb,.mfiles,.ad') && !(window.getSelection && String(getSelection()).trim())) { const id = hd.dataset.tg; S.mail.open.has(id) ? S.mail.open.delete(id) : S.mail.open.add(id); const y = $('#gread').scrollTop; gmThread(); $('#gread').scrollTop = y; return; }
     const mm = e.target.closest('[data-mm]'); if (mm) { e.stopPropagation(); msgMenu(mm, t, mm.dataset.mm); return; }
     const dt = e.target.closest('.dtb'); if (dt) { dt.closest('.mh').classList.toggle('det'); return; }
     const rb = e.target.closest('[data-r]'); if (rb) { replyOpen(rb.dataset.r, rb.dataset.m || ''); return; }
@@ -590,7 +648,7 @@ function msgHtml(m, tok) {
       ${open ? `<button class="ib sm" data-r="reply" data-m="${m.id}" title="Reply">${ic('reply')}</button><button class="ib sm" data-mm="${m.id}" title="More">${ic('more')}</button>` : ''}</div>
     ${open ? `<div class="mdet"><table><tr><td>from:</td><td>${addrList([m.from])}</td></tr><tr><td>to:</td><td>${addrList(m.to)}</td></tr>${m.cc && m.cc.length ? `<tr><td>cc:</td><td>${addrList(m.cc)}</td></tr>` : ''}${m.bcc && m.bcc.length ? `<tr><td>bcc:</td><td>${addrList(m.bcc)}</td></tr>` : ''}<tr><td>date:</td><td>${new Date(m.date).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</td></tr><tr><td>subject:</td><td>${esc(m.subject)}</td></tr></table></div>
     <div class="mb">${m.html ? mailFrame(m) : `<div style="white-space:pre-wrap;word-break:break-word">${linkText(m.text)}</div>`}</div>
-    ${(m.files || []).length ? `<div class="mfiles">${m.files.map(f => mailFileCard(m, f, tok)).join('')}</div>` : ''}` : ''}</div>`;
+    ${(m.files || []).filter(f => !f.inline).length ? `<div class="mfiles">${m.files.filter(f => !f.inline).map(f => mailFileCard(m, f, tok)).join('')}</div>` : ''}` : ''}</div>`;
 }
 
 // the "⋮" menu on every message (like Gmail)
@@ -738,11 +796,31 @@ function rteImages(ed) {
 const plain = ed => ed.innerText.replace(/\u00a0/g, ' ').trim() || (ed.querySelector('img') ? '[image]' : ''); // a message with only a picture is not empty
 // Pasting from Excel / Sheets / Word: keep the rows and columns as a real table (bordered, so it also looks right in the receiver's mail)
 const PT_TD = 'border:1px solid #000;padding:2px 6px;font-family:Calibri,Arial,sans-serif;font-size:14px;';
-function pasteTable(rows, head) { // rows = array of arrays of text
+// styles of a copied cell (inline style, bgcolor attribute, or a rule from the copied <style> block, e.g. Excel / Word classes)
+function cellLook(c, doc) {
+  const o = { bg: '', fg: '', bold: false, ital: false, al: '', va: '', w: '', span: '' };
+  const take = st => { if (!st) return; const bg = st.backgroundColor || ''; if (bg && !/^(transparent|initial|inherit|none|windowtext)$/i.test(bg)) o.bg = bg; if (st.color && !/^(windowtext|initial|inherit)$/i.test(st.color)) o.fg = st.color; const fw = st.fontWeight; if (fw && (fw === 'bold' || +fw >= 600)) o.bold = true; if (st.fontStyle === 'italic') o.ital = true; if (st.textAlign && st.textAlign !== 'general') o.al = st.textAlign; if (st.verticalAlign) o.va = st.verticalAlign; if (st.width) o.w = st.width; };
+  try { for (const sh of doc.styleSheets) for (const r of sh.cssRules || []) if (r.selectorText && r.style) { try { if (c.matches(r.selectorText)) take(r.style); } catch (e) { } } } catch (e) { }
+  if (c.getAttribute('bgcolor')) o.bg = c.getAttribute('bgcolor'); take(c.style);
+  if (c.getAttribute('align')) o.al = c.getAttribute('align');
+  const wa = c.getAttribute('width'); if (wa && !o.w) o.w = /%$/.test(wa) ? wa : wa + 'px';
+  const b = c.querySelector('b,strong'); if (b && c.textContent.trim() === b.textContent.trim()) o.bold = true;
+  const f = c.querySelector('font[color]'); if (f && !o.fg) o.fg = f.getAttribute('color');
+  const sp = c.querySelector('span[style*="color"]'); if (sp && !o.fg && sp.style.color) o.fg = sp.style.color;
+  if (c.colSpan > 1) o.span += ` colspan="${c.colSpan}"`; if (c.rowSpan > 1) o.span += ` rowspan="${c.rowSpan}"`;
+  return o;
+}
+function pasteTable(rows, head, looks) { // rows = array of arrays of text; looks = same shape with the colours of the copied cells
+  if (looks) { const esc3 = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return `<table style="border-collapse:collapse;border:1px solid #000"><tbody>${rows.map((r, i) => `<tr>${r.map((v, j) => { const k = (looks[i] && looks[i][j]) || {}, t = esc3(v == null ? '' : v).trim(), n = /^-?[\d,]+(\.\d+)?%?$/.test(t);
+      return `<td${k.span || ''} style="${PT_TD}${k.bg ? 'background:' + k.bg + ';' : ''}${k.fg ? 'color:' + k.fg + ';' : ''}${k.bold ? 'font-weight:bold;' : ''}${k.ital ? 'font-style:italic;' : ''}${k.al ? 'text-align:' + k.al + ';' : (n ? 'text-align:right;' : '')}${k.va ? 'vertical-align:' + k.va + ';' : ''}${k.w ? 'width:' + k.w + ';' : ''}">${t || '&nbsp;'}</td>`; }).join('')}</tr>`).join('')}</tbody></table><br>`; }
   const w = Math.max(...rows.map(r => r.length)), esc2 = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return `<table style="border-collapse:collapse;border:1px solid #000"><tbody>${rows.map((r, i) => `<tr>${Array.from({ length: w }, (_, j) => { const v = esc2(r[j] == null ? '' : r[j]).trim(), n = /^-?[\d,]+(\.\d+)?%?$/.test(v) && v; return `<${i === 0 && head ? 'th' : 'td'} style="${PT_TD}${i === 0 && head ? 'background:#92d050;font-weight:bold;' : ''}${n ? 'text-align:right;' : ''}">${v || '&nbsp;'}</${i === 0 && head ? 'th' : 'td'}>`; }).join('')}</tr>`).join('')}</tbody></table><br>`;
 }
+const PO_COPY_RE = /data-po=|d3e2e0|211,\s*226,\s*224|0f766e|15,\s*118,\s*110/i; // marks of the order tables made by Find PO / P.R (hex, or the rgb() form a browser copy turns them into)
 function rtePaste(ed) {
+  // a link inside the message box opens with Ctrl+click (a plain click only places the cursor while typing)
+  ed.addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[href]'); if (a && (e.ctrlKey || e.metaKey) && /^https?:|^mailto:/i.test(a.getAttribute('href'))) { e.preventDefault(); window.open(a.href, '_blank', 'noopener'); } });
   ed.addEventListener('paste', e => {
     const cd = e.clipboardData; if (!cd) return;
     const html = cd.getData('text/html'), txt = cd.getData('text/plain');
@@ -753,10 +831,16 @@ function rtePaste(ed) {
     if (pics.length && !hasTable) { e.preventDefault(); e.stopPropagation(); rteInsertPics(ed, pics); return; } // a picture on the clipboard (screenshot, copied image) goes into the message like Gmail
     if ([...cd.files].length && !hasTable) return;
     let out = '';
-    if (/<table[\s>]/i.test(html)) { // copied from Excel / Sheets / Word / a web page: rebuild the table cleanly from its cells
+    if (/<table[\s>]/i.test(html) && PO_COPY_RE.test(html)) { // an order table copied from Find PO / P.R: paste it as it is - same layout, left aligned, with its "Click to track" link
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      doc.querySelectorAll('script,style,meta,link,iframe,object,embed,base').forEach(x => x.remove());
+      doc.querySelectorAll('*').forEach(x => [...x.attributes].forEach(a => { if (/^on/i.test(a.name)) x.removeAttribute(a.name); }));
+      doc.querySelectorAll('a[href]').forEach(a => { if (/^https?:\/\/|^mailto:/i.test(a.getAttribute('href'))) { a.target = '_blank'; a.rel = 'noopener noreferrer'; } else a.removeAttribute('href'); });
+      out = doc.body.innerHTML.replace(/<!--[\s\S]*?-->/g, '').trim() + '<br>';
+    } else if (/<table[\s>]/i.test(html)) { // copied from Excel / Sheets / Word / a web page: rebuild the table cleanly from its cells
       const doc = new DOMParser().parseFromString(html, 'text/html'), t = doc.querySelector('table');
-      const rows = [...t.rows].map(r => [...r.cells].map(c => c.innerText != null ? c.textContent.replace(/\s+/g, ' ').trim() : ''));
-      if (rows.length && rows.some(r => r.length > 1) || rows.length > 1) out = pasteTable(rows, !!t.querySelector('th') || false);
+      const rows = [...t.rows].map(r => [...r.cells].map(c => c.textContent.replace(/\s+/g, ' ').trim())), looks = [...t.rows].map(r => [...r.cells].map(c => cellLook(c, doc)));
+      if (rows.length && rows.some(r => r.length > 1) || rows.length > 1) out = pasteTable(rows, !!t.querySelector('th') || false, looks);
     } else if (/\t/.test(txt) && /\n/.test(txt.trim())) { // plain text with tabs between columns (what Excel gives when no table travels with it)
       const rows = txt.replace(/\r/g, '').replace(/\n+$/, '').split('\n').map(l => l.split('\t'));
       if (rows.some(r => r.length > 1)) out = pasteTable(rows, false);
@@ -789,14 +873,41 @@ const rcName = e => RC_NAMES.get(String(e || '').trim().toLowerCase()) || '';
 let RC_DRAG = null; // recipient chip being dragged: { grp, id, email }
 function chipField(id, list, onChange, grp) {
   const box = document.createElement('div'); box.className = 'chips-in'; rcLearn();
-  const draw = () => { box.innerHTML = list.map((e, i) => { const ok = MAIL_RE.test(e), nm = ok ? rcName(e) : ''; return `<span class="rc ${ok ? '' : 'bad'}${nm ? ' named' : ''}" draggable="true" data-ci="${i}" data-email="${esc(e)}" title="${esc(nm ? nm + ' <' + e + '>' : e)} — drag to move to To, Cc or Bcc">${ok ? mav(nm, e, 'sm') : ''}<span class="rcn">${esc(nm || e)}</span><button type="button" data-x="${i}">×</button></span>`; }).join('') + `<input type="text" autocomplete="off" aria-label="${id}">`; wire(); };
-  const add = v => { v.split(/[\s,;]+/).map(x => x.replace(/^<|>$/g, '').trim()).filter(Boolean).forEach(x => { if (!list.includes(x)) list.push(x); }); onChange && onChange(); };
+  const inp0 = document.createElement('input'); inp0.type = 'text'; inp0.autocomplete = 'off'; inp0.setAttribute('aria-label', id); box.appendChild(inp0);
+  const sel = new Set(); box.sel = sel;
+  const chipsHtml = () => list.map((e, i) => { const ok = MAIL_RE.test(e), nm = ok ? rcName(e) : ''; return `<span class="rc ${ok ? '' : 'bad'}${nm ? ' named' : ''}${sel.has(e) ? ' sel' : ''}" draggable="true" data-ci="${i}" data-email="${esc(e)}" title="${esc(nm ? nm + ' <' + e + '>' : e)} — drag to move to To, Cc or Bcc">${ok ? mav(nm, e, 'sm') : ''}<span class="rcn">${esc(nm || e)}</span><button type="button" data-x="${i}">×</button></span>`; }).join('');
+  // only the chips are redrawn; the typing line stays where it is (same element, keeps focus) so the mail never jumps and you can type the next person at once
+  const draw = () => { const had = document.activeElement === inp0, g = document.querySelector('#gread'), y = g ? g.scrollTop : 0; sel.forEach(x => { if (!list.includes(x)) sel.delete(x); }); box.querySelectorAll('.rc').forEach(x => x.remove()); inp0.insertAdjacentHTML('beforebegin', chipsHtml()); if (had) inp0.focus({ preventScroll: true }); if (g && g.scrollTop !== y) g.scrollTop = y; };
+  const EM_RE = /[^\s<>,;"'()\[\]]+@[^\s<>,;"'()\[\]]+\.[^\s<>,;"'()\[\]]+/g;
+  const catchAddrs = v => { const found = String(v).match(EM_RE); if (!found) return false; String(v).replace(/"?([^<>",;\n]+?)"?\s*<([^<>\s]+@[^<>\s]+)>/g, (m, n, e) => { n = n.trim().replace(/^['"]+|['"]+$/g, ''); if (n && !RC_NAMES.has(e.toLowerCase())) RC_NAMES.set(e.toLowerCase(), n); return m; }); found.forEach(x => { x = x.replace(/[.:]+$/, ''); if (!list.some(y => y.toLowerCase() === x.toLowerCase())) list.push(x); }); onChange && onChange(); return true; };
+  const add = v => { if (catchAddrs(v)) return; v.split(/[\s,;]+/).map(x => x.replace(/^<|>$/g, '').trim()).filter(Boolean).forEach(x => { if (!list.includes(x)) list.push(x); }); onChange && onChange(); };
   function wire() {
-    const inp = $('input', box), commit = () => { const v = inp.value; inp.value = ''; if (v.trim()) { add(v); draw(); return true; } };
-    inp.onkeydown = e => { if ([',', ';', 'Enter', ' ', 'Tab'].includes(e.key) && inp.value.trim()) { if (e.key !== 'Tab') e.preventDefault(); if (commit()) $('input', box).focus(); } else if (e.key === 'Backspace' && !inp.value && list.length) { list.pop(); onChange && onChange(); draw(); $('input', box).focus(); } };
+    const inp = inp0, commit = () => { const v = inp.value; inp.value = ''; if (v.trim()) { add(v); draw(); return true; } };
+    const chipTxt = emails => emails.map(x => addrFull(rcName(x), x)).join(', ');
+    const pickText = () => sel.size ? chipTxt(list.filter(x => sel.has(x))) : '';
+    const dropSel = () => { for (const x of [...sel]) list.splice(list.indexOf(x), 1); sel.clear(); onChange && onChange(); draw(); };
+    inp.addEventListener('paste', e => { const t = (e.clipboardData || window.clipboardData).getData('text'); EM_RE.lastIndex = 0; if (t && EM_RE.test(t)) { EM_RE.lastIndex = 0; e.preventDefault(); const v = inp.value; inp.value = ''; if (v.trim()) add(v); catchAddrs(t); draw(); } EM_RE.lastIndex = 0; });
+    inp.addEventListener('keydown', e => {
+      const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+      if (mod && k === 'a' && !inp.value) { e.preventDefault(); list.forEach(x => sel.add(x)); draw(); }
+      else if (mod && (k === 'c' || k === 'x') && sel.size && inp.selectionStart === inp.selectionEnd) { e.preventDefault(); mailCopy(pickText(), sel.size + ' address' + (sel.size > 1 ? 'es' : '') + ' copied'); if (k === 'x') dropSel(); }
+      else if ((e.key === 'Backspace' || e.key === 'Delete') && sel.size && !inp.value) { e.preventDefault(); e.stopImmediatePropagation(); dropSel(); }
+      else if (sel.size && !mod && e.key.length === 1) { sel.clear(); draw(); }
+    }, true);
+    box.addEventListener('contextmenu', e => {
+      const c = e.target.closest('.rc[data-ci]'), a = { getBoundingClientRect: () => ({ left: e.clientX, bottom: e.clientY, top: e.clientY, right: e.clientX }) };
+      if (!c) return; e.preventDefault(); const em = list[+c.dataset.ci]; if (!sel.has(em)) { sel.clear(); sel.add(em); draw(); }
+      gmenu(a, [{ t: sel.size > 1 ? `Copy ${sel.size} addresses` : 'Copy address', f: () => mailCopy(pickText(), 'Copied') }, ...(sel.size === 1 ? [{ t: 'Copy email only', f: () => mailCopy(em, 'Email address copied') }] : []),
+        { t: 'Cut', f: () => { mailCopy(pickText(), 'Cut'); dropSel(); } }, { t: 'Remove', f: dropSel }, '-', { t: 'Select all', f: () => { list.forEach(x => sel.add(x)); draw(); } }]);
+    });
+    inp.onkeydown = e => { if ([',', ';', 'Enter', ' ', 'Tab'].includes(e.key) && inp.value.trim()) { if (e.key !== 'Tab') e.preventDefault(); if (commit()) inp.focus({ preventScroll: true }); } else if (e.key === 'Backspace' && !inp.value && list.length) { list.pop(); onChange && onChange(); draw(); inp.focus({ preventScroll: true }); } };
     inp.onchange = () => { if (inp.isConnected) commit(); }; inp.onblur = () => { if (inp.isConnected) commit(); };
-    box.onclick = e => { const x = e.target.closest('[data-x]'); if (x) { list.splice(+x.dataset.x, 1); onChange && onChange(); draw(); } else inp.focus(); };
+    box.onclick = e => { const x = e.target.closest('[data-x]'); if (x) { list.splice(+x.dataset.x, 1); onChange && onChange(); draw(); return; }
+      const c = e.target.closest('.rc[data-ci]'); // click a chip = select it (Ctrl / Shift add more), then Ctrl+C copies it
+      if (c) { const em = list[+c.dataset.ci]; if (e.ctrlKey || e.metaKey || e.shiftKey) { sel.has(em) ? sel.delete(em) : sel.add(em); } else { const was = sel.size === 1 && sel.has(em); sel.clear(); if (!was) sel.add(em); } draw(); inp.focus({ preventScroll: true }); return; }
+      if (sel.size) { sel.clear(); draw(); } inp.focus({ preventScroll: true }); };
   }
+  wire();
   // drag a chip between To / Cc / Bcc (or reorder inside one field), like Gmail
   if (grp) {
     grp[id] = { list, box, onChange, draw };
@@ -816,10 +927,10 @@ function chipField(id, list, onChange, grp) {
       src.onChange && src.onChange(); onChange && onChange(); src.draw(); draw();
     });
   }
-  box.flush = () => { const i = $('input', box); if (i && i.value.trim()) { const v = i.value; i.value = ''; add(v); draw(); } }; draw(); return box;
+  box.flush = () => { const i = inp0; if (i && i.value.trim()) { const v = i.value; i.value = ''; add(v); draw(); } }; draw(); return box;
 }
 const contactList = () => ''; // suggestions now come from the custom box in pick.js (no-reply senders hidden)
-const attHtml = files => files.map((f, i) => `<span class="fchip lf" data-lf="${i}" title="Click to preview">${fileKind(f.filename, f.type) === 'image' ? `<img class="fth" src="data:${esc(f.type || 'image/png')};base64,${f.b64}">` : ic('clip')} ${esc(f.filename)} <small>${fmtSize(f.size)}</small><button type="button" data-rm="${i}" title="Remove">×</button></span>`).join('');
+const attHtml = files => files.map((f, i) => `<span class="fchip lf" data-lf="${i}" title="Click to preview">${fileKind(f.filename, f.type) === 'image' ? `<img class="fth" src="data:${esc(f.type || 'image/png')};base64,${f.b64}">` : fileIcon(f.filename, f.type, 18)} ${esc(f.filename)} <small>${fmtSize(f.size)}</small><button type="button" data-rm="${i}" title="Remove">×</button></span>`).join('');
 
 // ---------- inline reply / forward ----------
 function replyBox() {
@@ -1236,10 +1347,19 @@ function fileKind(name, type) {
   return 'other';
 }
 const mailExtOf = n => ((String(n).match(/\.([A-Za-z0-9]+)$/) || [])[1] || 'file').slice(0, 4).toUpperCase();
+// Gmail-style file icons: red picture / red PDF / green Excel / grey for the rest
+function fileIcon(name, type, px = 18) {
+  const k = fileKind(name, type), x = /\.(xls[bxm]?|csv|tsv)$/i.test(name || ''), z = `width="${px}" height="${px}" viewBox="0 0 24 24" class="fic" aria-hidden="true"`;
+  if (k === 'image') return `<svg ${z}><rect x="2" y="2" width="20" height="20" rx="4" fill="#d93025"/><circle cx="9" cy="9" r="1.9" fill="#fff"/><path d="M4.5 18.5l4.6-5.2 3 3.3 2.5-2.7 4.9 4.6z" fill="#fff"/></svg>`;
+  if (k === 'pdf') return `<svg ${z}><rect x="2" y="2" width="20" height="20" rx="4" fill="#d93025"/><text x="12" y="15.4" text-anchor="middle" font-family="Arial,sans-serif" font-weight="700" font-size="8.6" fill="#fff">PDF</text></svg>`;
+  if (k === 'sheet' || x) return `<svg ${z}><rect x="2" y="2" width="20" height="20" rx="4" fill="#188038"/><path d="M7.5 7l9 10M16.5 7l-9 10" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>`;
+  if (k === 'video' || k === 'audio') return `<svg ${z}><rect x="2" y="2" width="20" height="20" rx="4" fill="#8430ce"/><path d="M9.5 7.5v9l7-4.5z" fill="#fff"/></svg>`;
+  return `<svg ${z}><rect x="2" y="2" width="20" height="20" rx="4" fill="#5f6368"/><path d="M8 6.5h5.5L17 10v7.5H8z" fill="none" stroke="#fff" stroke-width="1.7" stroke-linejoin="round"/></svg>`;
+}
 const KCOL = { pdf: '#d93025', sheet: '#188038', text: '#5f6368', video: '#8430ce', audio: '#8430ce', other: '#5f6368', image: '#1a73e8' };
 const mailFileUrl = (m, f, tok, q = '') => `/api/mailbox/file/${m.id || m}/${f.i ?? f}?token=${tok}${q}`;
 function mailFileCard(m, f, tok) {
-  const k = fileKind(f.name, f.type), th = k === 'image' ? `<img loading="lazy" src="${mailFileUrl(m, f, tok, '&inline=1')}" alt="">` : `<span class="fx" style="--c:${KCOL[k]}">${esc(mailExtOf(f.name))}</span>`;
+  const k = fileKind(f.name, f.type), th = k === 'image' ? `<img loading="lazy" src="${mailFileUrl(m, f, tok, '&inline=1')}" alt="">` : `<span class="fic-big">${fileIcon(f.name, f.type, 46)}</span>`;
   return `<div class="fcard" data-pv="${m.id}" data-i="${f.i}" tabindex="0" role="button" aria-label="Open ${esc(f.name)}" title="Click or press Enter to open"><div class="fth2">${th}</div><div class="fin"><span class="fn">${esc(f.name)}</span><small>${fmtSize(f.size)}</small></div><a class="fdl ib sm" data-dl href="${mailFileUrl(m, f, tok)}" download title="Download">${ic('down')}</a></div>`;
 }
 function previewMail(mailId, i) {
@@ -1278,7 +1398,7 @@ function pdfKey(box, e) { // returns true when the key was used
 async function pdfView(b, it, alive) {
   const svg = d => `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
   const I_DL = svg('M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z'), I_PR = svg('M19 8H5c-1.66 0-3 1.34-3 3v6h4v4h12v-4h4v-6c0-1.66-1.34-3-3-3zm-3 11H8v-5h8v5zm3-7c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1zm-1-9H6v4h12V3z'), I_FS = svg('M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z');
-  b.innerHTML = `<div class="pvpdfwrap"><div class="pvpill"><span>Page</span><input class="pvpn" value="1" inputmode="numeric" title="Go to page"><span class="pvof">/ …</span><i class="pvsep"></i><a class="ib" data-a="dl" href="${it.dl}" download="${esc(it.name)}" title="Download">${I_DL}</a><button class="ib" data-a="print" title="Print">${I_PR}</button><button class="ib" data-a="full" title="Full screen">${I_FS}</button><i class="pvsep"></i><button class="ib" data-z="out" title="Zoom out (-)">−</button><select class="pvzs" title="Zoom"></select><button class="ib" data-z="in" title="Zoom in (+)">+</button></div><div class="pvpdf" id="pvpdf" tabindex="0"><div class="pvpages"><div class="hint" style="padding:30px;color:#fff">Loading…</div></div></div></div>`;
+  b.innerHTML = `<div class="pvpdfwrap"><div class="pvpill"><span>Page</span><button class="ib pgb" data-pg="-1" title="Previous page">‹</button><input class="pvpn" value="1" inputmode="numeric" title="Go to page"><span class="pvof">/ …</span><button class="ib pgb" data-pg="1" title="Next page">›</button><i class="pvsep"></i><a class="ib" data-a="dl" href="${it.dl}" download="${esc(it.name)}" title="Download">${I_DL}</a><button class="ib" data-a="print" title="Print">${I_PR}</button><button class="ib" data-a="full" title="Full screen">${I_FS}</button><i class="pvsep"></i><button class="ib" data-z="out" title="Zoom out (-)">−</button><select class="pvzs" title="Zoom"></select><button class="ib" data-z="in" title="Zoom in (+)">+</button></div><div class="pvpdf" id="pvpdf" tabindex="0"><div class="pvpages"><div class="hint" style="padding:30px;color:#fff">Loading…</div></div></div></div>`;
   const box = $('#pvpdf', b), pages = $('.pvpages', box), pill = $('.pvpill', b), pin = $('.pvpn', pill), sel = $('.pvzs', pill);
   box.focus({ preventScroll: true }); window.pdfSelectable && pdfSelectable(box);
   const lib = await loadPdfJs(), doc = await lib.getDocument({ url: it.url }).promise;
@@ -1315,6 +1435,7 @@ async function pdfView(b, it, alive) {
   box.pdfStep = 64;
   box.pdfZoom = f => keepPos(() => { if (f === 0) { auto = true; pct = fitPct(); } else { auto = false; pct = Math.max(25, Math.min(400, pct * f)); } });
   const goPage = n => { n = Math.max(1, Math.min(doc.numPages, +n || 1)); const d = pages.children[n - 1]; if (d) box.scrollTop = d.offsetTop - 70; pin.value = n; };
+  $$('.pgb', pill).forEach(x => x.onclick = () => { const cur = Math.round(+pin.value) || 1; goPage(cur + +x.dataset.pg); });
   pin.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') { goPage(pin.value); pin.blur(); box.focus({ preventScroll: true }); } else if (e.key === 'Escape') { pin.blur(); box.focus({ preventScroll: true }); } };
   pin.onfocus = () => pin.select(); pin.onblur = upd;
   sel.onchange = () => { keepPos(() => { if (sel.value === 'fit') { auto = true; pct = fitPct(); } else { auto = false; pct = +sel.value; } }); box.focus({ preventScroll: true }); };
@@ -1331,37 +1452,109 @@ async function pdfView(b, it, alive) {
   try { new ResizeObserver(() => { const w = box.clientWidth; if (!box.isConnected || Math.abs(w - lastW) < 3) return; lastW = w; if (auto) { keepPos(() => { pct = Math.min(100, fitPct()); }); } }).observe(box); } catch {}
   return box;
 }
-// print: exactly like Gmail. The pages of the file are drawn sharply into a print-only layer of this window and window.print() is called here,
+// print: exactly like Gmail. Pages, Paper size, Scale (Fit to paper), Two-sided etc. are all chosen in Chrome's own print window (right column). The pages of the file are drawn sharply into a print-only layer of this window and window.print() is called here,
 // so Chrome shows its own print preview (Destination / Pages / Copies / More settings) instead of the old Windows printer box that appears
 // when a PDF inside a hidden frame is printed. The sheet size is the file's own size and the margins are 0, so the print is the file itself.
 let printing = false;
-async function printPdf(doc, it) {
+// Where a print job is drawn: a pop-up window when the app lets one open, otherwise a hidden frame inside this same window. Native / embedded shells
+// (the installed Windows app) block pop-ups, so without the frame Print would never work there. Both give back an object with document / print() / addEventListener.
+function printHost(width, height) {
+  document.querySelectorAll('iframe.print-host').forEach(f => f.remove()); // a frame left by an earlier print
+  let w = null; try { w = window.open('', '_blank', 'width=' + (width || 900) + ',height=' + (height || 700)); } catch {}
+  // The installed Windows app (Nativefier) replaces window.open with a stand-in: it only collects what is written to it and shows it in an overlay on
+  // close(). It has no document.images, addEventListener or print(). It is told apart by the missing document.images, and then used the way it was made for.
+  if (w && !w.closed) return { w, frame: null, stub: !(w.document && w.document.images), close() { try { w.close(); } catch {} } };
+  const fr = document.createElement('iframe'); fr.className = 'print-host'; fr.setAttribute('data-mr-invoice', '1'); fr.setAttribute('aria-hidden', 'true'); fr.tabIndex = -1;
+  fr.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none';
+  document.body.appendChild(fr);
+  return { w: fr.contentWindow, frame: fr, stub: false, close() { fr.remove(); } };
+}
+window.printHost = printHost;
+async function printPdf(doc, it, opt) {
+  opt = opt || { pages: Array.from({ length: doc.numPages }, (_, i) => i + 1), duplex: 0, fit: 'fit' };
   if (printing) return; printing = true;
+  // The pages are printed from their OWN blank window that holds nothing but the page pictures, so no viewer header, toolbar or mail screen can
+  // ever reach the paper. It must be opened right now (inside the click), before anything is awaited, or the browser blocks it.
+  const host = printHost(), w = host.w;
+  if (w && !host.stub) { try { w.document.write('<!doctype html><title>Print</title><body style="margin:0;font:15px Arial;padding:30px;color:#555">Preparing to print…</body>'); } catch {} }
   toast('Preparing to print…');
-  const host = document.createElement('div'), st = document.createElement('style'); host.id = 'pvprint';
-  const clean = () => { document.body.classList.remove('pvprinting'); host.remove(); st.remove(); printing = false; };
+  const urls = [];
   try {
-    const first = await doc.getPage(1), v = first.getViewport({ scale: 1 }), W = v.width, H = v.height; // PDF points (1/72 in)
-    st.textContent = `@page{size:${W.toFixed(2)}pt ${H.toFixed(2)}pt;margin:0}`; document.head.appendChild(st);
-    const sc = doc.numPages > 30 ? 2.5 : doc.numPages > 10 ? 3 : 4; // ~180 - 290 dpi
-    host.style.setProperty('--pw', W.toFixed(2) + 'pt'); host.style.setProperty('--ph', H.toFixed(2) + 'pt');
-    for (let n = 1; n <= doc.numPages; n++) {
+    const first = await doc.getPage(1);
+    const sc = opt.pages.length > 30 ? 2.5 : opt.pages.length > 10 ? 3 : 4; // ~180 - 290 dpi
+    for (const n of opt.pages) {
       const pg = n === 1 ? first : await doc.getPage(n), vp = pg.getViewport({ scale: sc }), c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
       const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
       await pg.render({ canvasContext: g, viewport: vp }).promise;
-      const blob = await new Promise(ok => c.toBlob(ok, 'image/png')); c.width = c.height = 0; // free the big canvas at once
-      const img = new Image(); img.src = URL.createObjectURL(blob); await img.decode().catch(() => {});
-      const sheet = document.createElement('div'); sheet.className = 'pvsheet'; sheet.appendChild(img); host.appendChild(sheet);
-      img.onload = () => URL.revokeObjectURL(img.src);
+      const blob = await new Promise(ok => c.toBlob(ok, 'image/png')); c.width = c.height = 0;
+      urls.push(URL.createObjectURL(blob));
     }
-    document.body.appendChild(host); document.body.classList.add('pvprinting');
-    window.addEventListener('afterprint', () => { clean(); }, { once: true });
-    setTimeout(() => { try { window.print(); } catch { clean(); } }, 60);
-    setTimeout(() => { if (printing) clean(); }, 180000); // safety net if the browser never reports 'afterprint'
-  } catch (e) { clean(); toast('Could not prepare the print. The file is opened in a new tab: print it from there.', true); window.open(it.url, '_blank'); }
+    if (!w || w.closed) throw new Error('print window blocked');
+    const imgs = urls.map(u => `<div class="s"><img src="${u}"></div>`).join('');
+    // In the installed app the pages open in the app's own full-screen overlay, which has no toolbar of its own: Print / Close are part of the page there.
+    const bar = host.stub ? `<div class="bar"><span>${esc(it.name)}</span><button onclick="window.print()">Print</button><button onclick="window.close()">Close</button></div>` : '';
+    w.document.open();
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(it.name)}</title><style>
+      @page{margin:0}html,body{margin:0;padding:0;background:#fff}
+      .bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:8px 16px;background:#202124;color:#fff;font:14px Arial,sans-serif}.bar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .bar button{border:0;border-radius:4px;padding:7px 16px;font-weight:700;cursor:pointer;background:#f1f3f4;color:#202124}.bar button:first-of-type{background:#1a73e8;color:#fff}
+      @media print{.bar{display:none!important}}
+      .s{width:100%;height:100vh;overflow:hidden;display:flex;align-items:center;justify-content:center;break-after:page;page-break-after:always;break-inside:avoid}
+      .s:last-child{break-after:auto;page-break-after:auto}
+      img{display:block;max-width:100%;max-height:100%;object-fit:contain}
+      @media screen{body{background:#555}.s{height:auto;margin:0 0 12px;background:#fff}.s img{max-height:none}}
+    </style></head><body>${bar}${imgs}</body></html>`);
+    w.document.close();
+    if (host.stub) { // the app's overlay is showing the pages; free them when it is closed
+      const gone = setInterval(() => { if (document.getElementById('mr-print-preview-overlay')) return; clearInterval(gone); urls.forEach(u => URL.revokeObjectURL(u)); printing = false; }, 1500);
+      printing = false; return;
+    }
+    const imgEls = [...w.document.images];
+    await Promise.all(imgEls.map(i => i.decode ? i.decode().catch(() => {}) : 0));
+    const cleanup = () => { urls.forEach(u => URL.revokeObjectURL(u)); printing = false; };
+    w.addEventListener('afterprint', () => { cleanup(); host.close(); });
+    w.addEventListener('pagehide', cleanup);
+    setTimeout(() => { try { w.focus(); w.print(); } catch { cleanup(); } }, 150);
+    setTimeout(() => { printing = false; }, 5000); // never leave the button locked
+  } catch (e) {
+    urls.forEach(u => URL.revokeObjectURL(u)); printing = false;
+    host.close();
+    toast('Could not prepare the pages for printing. Please try again.', true);
+  }
 }
 // PDF preview (fallback): the browser's PDF reader only scrolls with Up / Down when it has the keyboard focus. Give it the focus as soon as it opens
 // (it loads a moment after the frame, so try a few times) and again whenever the pointer comes over it.
+// Print any PDF by its address with Chrome's own print window (Printer, Pages, Copies, Paper size, Layout, Margins, Scale…), never the old Windows box.
+async function printPdfUrl(url, name) {
+  if (printing) return;
+  try { const lib = await loadPdfJs(), doc = await lib.getDocument({ url }).promise; return printPdf(doc, { name: name || 'Document', url }); }
+  catch (e) { toast('Could not prepare the file for printing', true); }
+}
+function printImage(url, name) {
+  const host = printHost(), w = host.w;
+  if (!w) return toast('Could not open the print preview', true);
+  const bar = host.stub ? `<div class="bar"><span>${esc(name || 'Image')}</span><button onclick="window.print()">Print</button><button onclick="window.close()">Close</button></div>` : '';
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(name || 'Image')}</title><style>@page{margin:0}html,body{margin:0;height:100%}body{display:flex;align-items:center;justify-content:center}img{max-width:100%;max-height:100vh;object-fit:contain}
+    .bar{position:fixed;top:0;left:0;right:0;display:flex;align-items:center;gap:10px;padding:8px 16px;background:#202124;color:#fff;font:14px Arial,sans-serif}.bar span{flex:1}.bar button{border:0;border-radius:4px;padding:7px 16px;font-weight:700;cursor:pointer;background:#f1f3f4;color:#202124}.bar button:first-of-type{background:#1a73e8;color:#fff}@media print{.bar{display:none!important}}</style></head><body>${bar}<img src="${esc(url)}"></body></html>`);
+  w.document.close(); if (host.stub) return; const im = w.document.images[0];
+  const go = () => setTimeout(() => { try { w.focus(); w.print(); } catch {} }, 150); im.complete ? go() : (im.onload = go);
+  w.addEventListener('afterprint', () => host.close());
+}
+// Every PDF the app opens (quotations, store orders, a PDF link in a mail…) opens in the app's own viewer that has the Print button,
+// instead of a bare browser tab whose Print button shows the old Windows print box.
+(() => {
+  const open0 = window.open.bind(window), PDF = /\/api\/(quotes\/[^/?]+\/pdf|woo\/(order|sample)\.pdf)|\.pdf([?#]|$)/i;
+  window.openRaw = open0;
+  window.open = function (u, t, f) {
+    try {
+      const url = new URL(String(u || ''), location.href);
+      if (u && url.origin === location.origin && PDF.test(url.pathname) && typeof mailViewer === 'function' && S.token) {
+        const nm = decodeURIComponent(url.pathname.split('/').pop() || 'Document.pdf'); mailViewer([{ name: /\.pdf$/i.test(nm) ? nm : (nm === 'pdf' ? 'Document.pdf' : nm + '.pdf'), kind: 'pdf', size: 0, url: url.href, dl: url.href }], 0); return null;
+      }
+    } catch {}
+    return open0(u, t, f);
+  };
+})();
 function focusPdf(fr, once) {
   const go = () => { if (!fr.isConnected) return; try { fr.focus(); const w = fr.contentWindow; w && w.focus(); const d = fr.contentDocument, em = d && d.querySelector('embed,object'); em && em.focus && em.focus(); } catch {} };
   go(); if (!once) [60, 200, 500, 1000, 2000].forEach(t => setTimeout(go, t));
@@ -1383,9 +1576,11 @@ function mailViewer(items, at, onClose) {
   document.addEventListener('keydown', key, true);
   async function draw() {
     const it = items[i], tok = encodeURIComponent(S.token); ctl && ctl.abort(); ctl = new AbortController();
-    el.innerHTML = `<div class="pvh"><button class="ib" id="pvx" title="Close (Esc)">${ic('x')}</button><i class="pvbadge" style="--c:${KCOL[it.kind] || '#5f6368'}">${esc(mailExtOf(it.name))}</i><b class="pvn">${esc(it.name)}</b><small>${fmtSize(it.size)}${items.length > 1 ? ` · ${i + 1} of ${items.length}` : ''}</small><span class="sp"></span>${items.length > 1 ? `<button class="ib" id="pvp" ${i ? '' : 'disabled'} title="Previous">${ic('chevL')}</button><button class="ib" id="pvn" ${i < items.length - 1 ? '' : 'disabled'} title="Next">${ic('chevR')}</button>` : ''}<a class="btn sm" href="${it.dl}" download="${esc(it.name)}">${ic('down')} Download</a></div><div class="pvb" id="pvb"></div>`;
+    el.innerHTML = `<div class="pvh"><button class="ib" id="pvx" title="Close (Esc)">${ic('x')}</button><i class="pvbadge" style="--c:${KCOL[it.kind] || '#5f6368'}">${esc(mailExtOf(it.name))}</i><b class="pvn">${esc(it.name)}</b><small>${it.size ? fmtSize(it.size) : ''}${items.length > 1 ? ` · ${i + 1} of ${items.length}` : ''}</small><span class="sp"></span>${items.length > 1 ? `<button class="ib" id="pvp" ${i ? '' : 'disabled'} title="Previous">${ic('chevL')}</button><button class="ib" id="pvn" ${i < items.length - 1 ? '' : 'disabled'} title="Next">${ic('chevR')}</button>` : ''}${it.kind === 'image' ? `<button class="btn sm pvpr" id="pvpr" title="Print">${ic('print')} Print</button>` : ''}<a class="btn sm" href="${it.dl}" download="${esc(it.name)}">${ic('down')} Download</a></div><div class="pvb" id="pvb"></div>`;
+    if ($('#pvpr', el)) $('#pvpr', el).onclick = () => it.kind === 'image' ? printImage(it.url, it.name) : printPdfUrl(it.url, it.name);
     $('#pvx', el).onclick = close; if ($('#pvp', el)) { $('#pvp', el).onclick = () => { i--; draw(); }; $('#pvn', el).onclick = () => { i++; draw(); }; }
     const b = $('#pvb', el); b.onclick = e => { if (e.target === b) close(); };
+    if (items.length > 1) { const arrow = (cls, d) => { const x = document.createElement('button'); x.className = 'pvedge ' + cls; x.title = d < 0 ? 'Previous file' : 'Next file'; x.innerHTML = ic(d < 0 ? 'chevL' : 'chevR'); x.onclick = e => { e.stopPropagation(); i += d; draw(); }; return x; }; if (i > 0) b.parentNode.insertBefore(arrow('l', -1), b); if (i < items.length - 1) b.parentNode.insertBefore(arrow('r', 1), b); }
     const none = `<div class="pvnone"><div class="fx big" style="--c:${KCOL[it.kind] || '#5f6368'}">${esc(mailExtOf(it.name))}</div><p>${it.local ? 'This file will be previewable once it is sent.' : 'No preview available for this type of file.'}</p><a class="btn primary" href="${it.dl}" download="${esc(it.name)}">${ic('down')} Download</a></div>`;
     if (it.kind === 'image') b.innerHTML = `<img class="pvimg" src="${it.url}" alt="">`;
     else if (it.kind === 'pdf') { pdfBox = null; pdfFr = null; pdfView(b, it, () => items[i] === it && el.isConnected).then(box => { if (items[i] === it) pdfBox = box; }).catch(() => { if (items[i] !== it) return; b.innerHTML = `<iframe class="pvfr" title="${esc(it.name)}"></iframe>`; const fr = $('iframe', b); try { fr.contentWindow.location.replace(it.url); } catch { fr.src = it.url; } pdfFr = fr; focusPdf(fr); fr.onload = () => focusPdf(fr); }); }
@@ -1502,45 +1697,131 @@ async function manageFilters() {
   });
 }
 
-// ---------- small PO / P.R finder inside Email: search, then put the details in a mail with one button ----------
-// the message for a found order: the order text PLUS the sheet row (DC no, DC date, dispatch date, branch, BR no, CN ...) so the dispatched details are included
-function poFullText(r) {
-  const base = String(r.text || ''), low = base.toLowerCase(), seen = new Set();
-  const rows = (r.sheet || []).filter(([l, v]) => { l = String(l || '').trim(); v = String(v == null ? '' : v).trim(); if (!l || !v || /^https?:/i.test(v) || /^#(N\/A|REF!|VALUE!)/i.test(v) || /^(-+|n\/?a|nil)$/i.test(v)) return false; if (low.includes(l.toLowerCase() + ': ' + v.toLowerCase())) return false; const k = l.toLowerCase() + '|' + v.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
-  return rows.length ? base + '\n\n*Dispatch details*\n' + rows.map(([l, v]) => `${l}: ${v}`).join('\n') : base;
+// ---------- Find PO / P.R inside Email: search, choose the fields you want, then copy / WhatsApp / email them as a neat table ----------
+// every detail of a found order as [label, value, link?]: the order's own fields first, then every column of its sheet row (DC no, dispatch date, branch address, packages ...)
+const poFk = l => String(l || '').toLowerCase().replace(/\b(no|number|nr)\b\.?/g, '').replace(/[^a-z0-9]/g, '');
+function poFields(r) {
+  const out = [], seen = new Set(), add = (l, v, url) => {
+    l = String(l || '').trim(); v = String(v == null ? '' : v).trim();
+    if (!l || !v || /^#(N\/A|REF!|VALUE!)/i.test(v) || /^(-+|n\/?a|nil)$/i.test(v)) return;
+    const k = poFk(l); if (!k || seen.has(k)) return; seen.add(k); out.push([l, v, url || (/^https?:\/\//i.test(v) ? v : '')]);
+  };
+  add('PO No', r.po || r.orderId); add('P.R No', r.pr); add('Company', r.organization || r.company); add('Customer', r.customer); add('Status', r.status);
+  add('CN No', r.cn); add('Courier', r.courier); add('Track link', r.trackUrl, r.trackUrl); add('Order date', r.day); add('Dispatch date', r.dispatchDay);
+  for (const [l, v] of r.sheet || []) add(l, v);
+  return out;
+}
+const PO_STD = ['PO No', 'P.R No', 'Company', 'Customer', 'Status', 'CN No', 'Courier', 'Track link', 'Order date', 'Dispatch date'];
+const PO_DEF = /^(po|pr|cn|courier|tracklink|dc|dispatchdate|status|company|branch\w*|nofpackages|packages|req)$/;
+const poKey = () => 'poFields:' + (S.me ? S.me.id : '');
+function poCfg() { try { const c = JSON.parse(localStorage.getItem(poKey()) || 'null'); if (c && Array.isArray(c.sel)) return { sel: c.sel, layout: c.layout || 'auto', title: c.title !== false }; } catch (e) { } return { sel: null, layout: 'auto', title: true }; }
+const poSave = c => { try { localStorage.setItem(poKey(), JSON.stringify(c)); } catch (e) { } };
+const POC = { teal: '#0f766e', deep: '#0b3d38', soft: '#eef6f5', line: '#d3e2e0', zebra: '#f8fbfb' };
+function poPill(s) {
+  const t = String(s || 'Received').toLowerCase(), c = /dispatch|deliver|complete|done/.test(t) ? ['#e6f4ea', '#137333'] : /cancel|return/.test(t) ? ['#fce8e6', '#c5221f'] : /pending|receiv|process|hold/.test(t) ? ['#fef7e0', '#b06000'] : ['#e8f0fe', '#1a56c4'];
+  return `<span style="display:inline-block;padding:2px 10px;border-radius:12px;background:${c[0]};color:${c[1]};font-weight:bold;font-size:12px;white-space:nowrap">${esc(s || 'Received')}</span>`;
+}
+const poLinkText = (l, v) => /track/i.test(l) || /track/i.test(v) ? 'Click to track' : /^https?:/i.test(v) ? 'Open link' : v;
+const poCell = ([l, v, url]) => poFk(l) === 'status' ? poPill(v) : url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(url)}" style="color:#1155cc;text-decoration:underline;font-weight:bold">${esc(poLinkText(l, v))}</a>` : esc(v).replace(/\n/g, '<br>');
+const poPick = (r, keys) => { const m = new Map(poFields(r).map(f => [poFk(f[0]), f])); return keys.map(k => m.get(k)).filter(Boolean); };
+const poTitle = r => 'PO ' + (r.po || r.orderId);
+// the plain-text version (WhatsApp, and the "plain" half of Copy)
+function poText(r, keys, title) { const rows = poPick(r, keys); return (title ? `*${poTitle(r)}* — ${r.status || 'Received'}\n` : '') + rows.map(([l, v]) => `${l}: ${v}`).join('\n'); }
+// one order as a card: coloured title bar, label column, value column
+function poCardHtml(r, keys, title) {
+  const rows = poPick(r, keys), td = 'padding:7px 12px;border-top:1px solid ' + POC.line + ';vertical-align:top;';
+  return `<table data-po="1" style="border-collapse:collapse;width:100%;max-width:640px;font-family:Calibri,Arial,sans-serif;font-size:14px;border:1px solid ${POC.line}">`
+    + (title ? `<tr><td colspan="2" style="background:${POC.teal};color:#ffffff;padding:9px 12px;font-weight:bold;font-size:15px">${esc(poTitle(r))} &nbsp; ${poPill(r.status)}</td></tr>` : '')
+    + rows.map((f, i) => `<tr><td style="${td}width:34%;background:${POC.soft};font-weight:bold;color:${POC.deep}">${esc(f[0])}</td><td style="${td}${i % 2 ? 'background:' + POC.zebra + ';' : ''}">${poCell(f)}</td></tr>`).join('') + '</table>';
+}
+// several orders as ONE table: a column per chosen field, a row per order
+function poTableHtml(rs, keys, labels) {
+  const th = 'background:' + POC.teal + ';color:#ffffff;padding:8px 10px;text-align:left;border:1px solid #0b5f58;font-weight:bold;font-size:13px;white-space:nowrap';
+  return `<table data-po="1" style="border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:13.5px;border:1px solid ${POC.line}"><tr>${keys.map(k => `<th style="${th}">${esc(labels.get(k) || k)}</th>`).join('')}</tr>`
+    + rs.map((r, i) => { const m = new Map(poFields(r).map(f => [poFk(f[0]), f])); return `<tr>${keys.map(k => `<td style="padding:7px 10px;border:1px solid ${POC.line};vertical-align:top;${i % 2 ? 'background:' + POC.zebra + ';' : ''}">${m.get(k) ? poCell(m.get(k)) : ''}</td>`).join('')}</tr>`; }).join('') + '</table>';
 }
 function poWindow() {
   let w = $('#powin'); if (w) { w.remove(); return; }
   w = document.createElement('div'); w.id = 'powin'; w.className = 'powin';
-  w.innerHTML = `<div class="po-h"><b>Find PO / P.R</b><span class="sp"></span><button class="ib sm" id="pox" title="Close">${ic('x')}</button></div>
+  w.innerHTML = `<div class="po-h"><b>Find PO / P.R</b><span class="sp"></span><button class="btn sm" id="pofld" title="Choose which details go in the message">${ic('sliders')} Fields</button><button class="ib sm" id="pox" title="Close">${ic('x')}</button></div>
     <div class="po-b"><div class="search">${ic('search')}<input type="search" id="poq" placeholder="PO, P.R, DC no, CN, branch code, address, customer or company" autocomplete="off"></div>
     <input type="email" id="poto" placeholder="Email to (any address) — optional" autocomplete="off" style="margin:8px 0">
-    <div id="pores" class="po-res"><div class="hint">Type at least 2 characters. Search any PO, P.R, DC no, CN, branch code, branch address, customer or company.</div></div></div>`;
-  document.body.appendChild(w); let rs = [], t;
-  $('#pox').onclick = () => w.remove(); $('#poq').focus();
-  const run = async () => {
-    const q = $('#poq').value.trim(), out = $('#pores');
-    if (q.length < 2) { out.innerHTML = '<div class="hint">Type at least 2 characters.</div>'; return; }
-    try { rs = (await api('/track/search?q=' + encodeURIComponent(q))).results.slice(0, 40).map(r => ({ ...r, text: poFullText(r) })); } catch (e) { out.innerHTML = `<div class="hint">${esc(e.message)}</div>`; return; }
-    const near = rs.length && rs[0].near;
-    out.innerHTML = (near ? `<div class="hint">No exact match for “${esc(q)}”. Closest numbers (one digit different):</div>` : '') + rs.map((r, i) => `<div class="po-r"><div class="po-t"><div><b>PO ${esc(r.po || r.orderId)}</b>${r.pr ? ` <span class="hint">PR ${esc(r.pr)}</span>` : ''}${r.cn ? ` <span class="hint">CN ${esc(r.cn)}</span>` : ''}</div>${orderPill(r.status)}</div>
-      <div class="hint">${esc(r.organization || r.company || '')}${r.customer ? ' · ' + esc(r.customer) : ''}${r.courier ? ' · ' + esc(r.courier) : ''}${r.day ? ' · ' + esc(r.day) : ''}</div>
+    <div id="pofe" hidden></div><div id="pobar" class="po-bar" hidden></div>
+    <div id="pores" class="po-res"><div class="hint">Type at least 2 characters (or press Enter). Search any PO, P.R, DC no, CN, branch code, branch address, customer or company.</div></div></div>`;
+  document.body.appendChild(w);
+  let rs = [], t, seq = 0, shown = 12, edit = false, cfg = poCfg(), q0 = ''; const chosen = new Set(), cache = new Map();
+  const labels = () => { const m = new Map(PO_STD.map(l => [poFk(l), l])); rs.forEach(r => poFields(r).forEach(f => { const k = poFk(f[0]); if (!m.has(k)) m.set(k, f[0]); })); (cfg.sel || []).forEach(k => { if (!m.has(k)) m.set(k, k); }); return m; };
+  const keys = () => { const L = labels(); return cfg.sel ? cfg.sel.filter(k => L.has(k)) : [...L.keys()].filter(k => PO_DEF.test(k)); };
+  const layoutOf = list => cfg.layout === 'auto' ? (list.length > 1 ? 'table' : 'card') : cfg.layout === 'table' ? 'table' : 'card';
+  const htmlFor = list => { const ks = keys(); return layoutOf(list) === 'table' ? poTableHtml(list, ks, labels()) : list.map(r => poCardHtml(r, ks, cfg.title)).join('<br>'); };
+  const textFor = list => list.map(r => poText(r, keys(), cfg.title)).join('\n\n');
+  const save = () => { poSave(cfg); };
+  const draw = () => {
+    const out = $('#pores'), L = labels(), ks = keys();
+    if (edit) { // the field chooser: tick what to show, move up / down
+      const all = [...ks, ...[...L.keys()].filter(k => !ks.includes(k))];
+      $('#pofe').hidden = false; $('#pofe').innerHTML = `<div class="po-fe"><div class="po-fh"><b>Details to show</b><button class="lnk" id="pofr">Reset</button></div>
+        <div class="po-fl">${all.map(k => { const on = ks.includes(k), i = ks.indexOf(k); return `<div class="po-fi ${on ? 'on' : ''}"><label><input type="checkbox" data-k="${esc(k)}" ${on ? 'checked' : ''}> <span>${esc(L.get(k))}</span></label>${on ? `<button class="ib sm" data-up="${esc(k)}" title="Move up" ${i === 0 ? 'disabled' : ''}>▲</button><button class="ib sm" data-dn="${esc(k)}" title="Move down" ${i === ks.length - 1 ? 'disabled' : ''}>▼</button>` : ''}</div>`; }).join('')}</div>
+        <div class="po-fo"><label>Layout <select id="polay"><option value="auto" ${cfg.layout === 'auto' ? 'selected' : ''}>Automatic (card for one, table for several)</option><option value="card" ${cfg.layout === 'card' ? 'selected' : ''}>Card for each order</option><option value="table" ${cfg.layout === 'table' ? 'selected' : ''}>One table with columns</option></select></label>
+        <label class="fchk"><input type="checkbox" id="potit" ${cfg.title ? 'checked' : ''}> <span>Coloured title bar (PO number + status)</span></label></div></div>`;
+    } else $('#pofe').hidden = true;
+    const bar = $('#pobar'); bar.hidden = !rs.length;
+    bar.innerHTML = rs.length ? `<label class="fchk"><input type="checkbox" id="poall" ${chosen.size === Math.min(rs.length, shown) && chosen.size ? 'checked' : ''}> <span>Select all</span></label><span class="sp"></span>${chosen.size ? `<span class="hint">${chosen.size} selected</span><button class="btn sm" data-bcopy>${ic('edit')} Copy</button><button class="btn sm wa" data-bwa>${ic('wa')} WhatsApp</button><button class="btn sm primary" data-bsend>${ic('mail')} Email ${chosen.size} as one</button>` : '<span class="hint">Tick orders to send several together</span>'}` : '';
+    if (!rs.length) return;
+    const near = rs[0].near;
+    out.innerHTML = (near ? `<div class="hint">No exact match for “${esc(q0)}”. Closest numbers (one digit different):</div>` : '') + rs.slice(0, shown).map((r, i) => `<div class="po-r"><div class="po-t"><label class="po-ck"><input type="checkbox" data-ck="${i}" ${chosen.has(i) ? 'checked' : ''}></label><div class="po-ti"><b>${esc(poTitle(r))}</b>${r.pr ? ` <span class="hint">PR ${esc(r.pr)}</span>` : ''}${r.cn ? ` <span class="hint">CN ${esc(r.cn)}</span>` : ''}<div class="hint">${esc(r.organization || r.company || '')}${r.customer ? ' · ' + esc(r.customer) : ''}${r.courier ? ' · ' + esc(r.courier) : ''}${r.day ? ' · ' + esc(r.day) : ''}</div></div>${orderPill(r.status)}</div>
       ${r.matched && r.matched.length ? `<div class="hint" style="color:var(--brand)">Found in: ${r.matched.map(([l, v]) => `<b>${esc(l)}</b> ${esc(v)}`).join(' · ')}</div>` : ''}
-      <details class="po-d"><summary>See the message</summary><pre>${esc(r.text)}</pre></details>
-      <div class="po-act"><button class="btn sm" data-copy="${i}" title="Copy the details">${ic('edit')} Copy</button><button class="btn sm wa" data-wa="${i}" title="Send on WhatsApp">${ic('wa')} WhatsApp</button>${S.mail.cw ? `<button class="btn sm" data-add="${i}" title="Insert into the message you are writing">Add to draft</button>` : ''}<button class="btn sm primary" data-send="${i}" title="Open a new mail with this message ready">${ic('mail')} Email</button></div></div>`).join('') || `<div class="hint">No match for “${esc(q)}”.</div>`;
+      <details class="po-d" ${i < 2 ? 'open' : ''}><summary>Preview of the message</summary><div class="po-pv">${layoutOf([r]) === 'table' ? poTableHtml([r], ks, L) : poCardHtml(r, ks, cfg.title)}</div></details>
+      <div class="po-act"><button class="btn sm" data-copy="${i}" title="Copy the details (pastes as a table into a mail)">${ic('edit')} Copy</button><button class="btn sm wa" data-wa="${i}" title="Send on WhatsApp">${ic('wa')} WhatsApp</button>${S.mail.cw ? `<button class="btn sm" data-add="${i}" title="Insert into the message you are writing">Add to draft</button>` : ''}<button class="btn sm primary" data-send="${i}" title="Open a new mail with this message ready">${ic('mail')} Email</button></div></div>`).join('')
+      + (rs.length > shown ? `<button class="btn sm" id="pomore">Show ${Math.min(12, rs.length - shown)} more (${rs.length - shown} left)</button>` : '');
   };
-  $('#poq').oninput = () => { clearTimeout(t); t = setTimeout(run, 250); };
-  $('#pores').onclick = e => {
-    const cp = e.target.closest('[data-copy]'), wa = e.target.closest('[data-wa]');
-    if (cp) { navigator.clipboard.writeText(rs[+cp.dataset.copy].text).then(() => toast('Details copied'), () => toast('Could not copy', true)); return; }
-    if (wa) { waSendOrder(rs[+wa.dataset.wa]); return; }
-    const a = e.target.closest('[data-add]'), s = e.target.closest('[data-send]'); if (!a && !s) return;
-    const r = rs[+(a || s).dataset[a ? 'add' : 'send']], to = $('#poto').value.trim(), html = `<div>${textToHtml(r.text)}</div>`;
-    if (a && S.mail.cw) { const ed = $('#cwed'); if (ed) S.mail.cw.html = ed.innerHTML; S.mail.cw.html += '<br>' + html; if (to && !S.mail.cw.to.includes(to)) S.mail.cw.to.push(to); cwDraw(); toast('Details added to your message'); return; }
+  const run = async now => {
+    const q = $('#poq').value.trim(), out = $('#pores'), my = ++seq; q0 = q;
+    if (q.length < 2) { rs = []; chosen.clear(); $('#pobar').hidden = true; out.innerHTML = '<div class="hint">Type at least 2 characters.</div>'; return; }
+    const hit = cache.get(q.toLowerCase());
+    if (!hit) out.innerHTML = `<div class="hint po-wait">${ic('refresh')} Searching…</div>`;
+    try {
+      const res = hit || (await api('/track/search?q=' + encodeURIComponent(q))).results.slice(0, 40); if (my !== seq) return;
+      if (!hit) { cache.set(q.toLowerCase(), res); if (cache.size > 40) cache.delete(cache.keys().next().value); setTimeout(() => cache.delete(q.toLowerCase()), 60000); }
+      rs = res.map(r => ({ ...r })); chosen.clear(); shown = 12;
+    } catch (e) { if (my === seq) out.innerHTML = `<div class="hint">${esc(e.message)}</div>`; return; }
+    if (!rs.length) { $('#pobar').hidden = true; out.innerHTML = `<div class="hint">No match for “${esc(q)}”.</div>`; return; }
+    draw();
+  };
+  $('#pox').onclick = () => w.remove(); $('#poq').focus();
+  $('#pofld').onclick = () => { edit = !edit; if (edit && !cfg.sel) cfg.sel = keys(); draw(); };
+  $('#poq').oninput = () => { clearTimeout(t); t = setTimeout(run, 380); };
+  $('#poq').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(t); run(); } };
+  const compose1 = (list, to) => { // open a new mail holding these orders
     if (!S.mail.accounts.length) return toast('Connect a mailbox first', true);
     if (S.mail.cw) cwClose(true);
-    compose({ to, subject: `PO ${r.po || r.orderId}${r.pr ? ' / PR ' + r.pr : ''} — ${r.status}`, html: `<div>Dear Sir/Madam,</div><br>${html}<br><div>Regards</div>` });
+    const r = list[0], subj = list.length > 1 ? `${list.length} orders — ${list.map(x => x.po || x.orderId).slice(0, 4).join(', ')}${list.length > 4 ? '…' : ''}` : `PO ${r.po || r.orderId}${r.pr ? ' / PR ' + r.pr : ''} — ${r.status}`;
+    compose({ to, subject: subj, html: `<div>Dear Sir/Madam,</div><br>${htmlFor(list)}<br><div>Regards</div>` });
   };
+  const copy = async list => { const h = htmlFor(list), tx = textFor(list); try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([h], { type: 'text/html' }), 'text/plain': new Blob([tx], { type: 'text/plain' }) })]); toast('Copied — paste it into a mail and the table keeps its colours'); } catch (e) { navigator.clipboard.writeText(tx).then(() => toast('Details copied (text)'), () => toast('Could not copy', true)); } };
+  const waList = list => { const r = { ...list[0], text: textFor(list) }; waSendOrder(r); };
+  w.addEventListener('change', e => {
+    const el = e.target; if (el.id === 'poall') { chosen.clear(); if (el.checked) rs.slice(0, shown).forEach((_, i) => chosen.add(i)); draw(); return; }
+    if (el.dataset.ck !== undefined) { el.checked ? chosen.add(+el.dataset.ck) : chosen.delete(+el.dataset.ck); const bar = $('#pobar'); draw(); return; }
+    if (el.dataset.k !== undefined) { const k = el.dataset.k, ks = keys(); cfg.sel = el.checked ? [...ks, k] : ks.filter(x => x !== k); save(); draw(); return; }
+    if (el.id === 'polay') { cfg.layout = el.value; save(); draw(); return; }
+    if (el.id === 'potit') { cfg.title = el.checked; save(); draw(); }
+  });
+  w.addEventListener('click', e => {
+    const up = e.target.closest('[data-up]'), dn = e.target.closest('[data-dn]');
+    if (up || dn) { const k = (up || dn).dataset[up ? 'up' : 'dn'], a = keys(), i = a.indexOf(k), j = i + (up ? -1 : 1); if (i >= 0 && j >= 0 && j < a.length) { [a[i], a[j]] = [a[j], a[i]]; cfg.sel = a; save(); draw(); } return; }
+    if (e.target.closest('#pofr')) { cfg = { sel: null, layout: 'auto', title: true }; poSave(cfg); cfg.sel = keys(); draw(); return; }
+    if (e.target.closest('#pomore')) { shown += 12; draw(); return; }
+    const pick = () => [...chosen].sort((a, b) => a - b).map(i => rs[i]).filter(Boolean);
+    if (e.target.closest('[data-bcopy]')) return copy(pick()); if (e.target.closest('[data-bwa]')) return waList(pick());
+    if (e.target.closest('[data-bsend]')) return compose1(pick(), $('#poto').value.trim());
+    const cp = e.target.closest('[data-copy]'), wa = e.target.closest('[data-wa]'), a = e.target.closest('[data-add]'), s = e.target.closest('[data-send]');
+    if (cp) return copy([rs[+cp.dataset.copy]]); if (wa) return waList([rs[+wa.dataset.wa]]);
+    if (!a && !s) return;
+    const r = rs[+(a || s).dataset[a ? 'add' : 'send']], to = $('#poto').value.trim();
+    if (a && S.mail.cw) { const ed = $('#cwed'); if (ed) S.mail.cw.html = ed.innerHTML; S.mail.cw.html += '<br>' + htmlFor([r]); if (to && !S.mail.cw.to.includes(to)) S.mail.cw.to.push(to); cwDraw(); toast('Details added to your message'); return; }
+    compose1([r], to);
+  });
 }
 
 // Spreadsheet preview that looks like Excel: column letters, row numbers, grid lines, fills, fonts, borders, merged cells, widths and heights

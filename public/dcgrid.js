@@ -159,7 +159,7 @@ async function dcItemsRun(rows, f) {
   if (!rows.length) return;
   const iq = typeof odItemQ === 'function' ? odItemQ() : '';   // "Search by item" is active: only that item is printed / exported
   let w = null;
-  if (f === 'print') { w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups for this site to print', true); w.document.write('<p style="font:14px Arial;padding:24px">Preparing the items…</p>'); }
+  if (f === 'print') { w = (window.printHost ? printHost().w : window.open('', '_blank')); if (!w) return toast('Could not open the print preview', true); w.document.write('<p style="font:14px Arial;padding:24px">Preparing the items…</p>'); }
   toast('Preparing ' + rows.length + ' DC' + (rows.length === 1 ? '' : 's') + '…');
   try {
     const r = await fetch('/api/dc/items-export', { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ format: f === 'print' ? 'json' : f, item: iq, items: rows.map(x => ({ src: x.src, row: x.row, orderId: x.orderId })) }) });

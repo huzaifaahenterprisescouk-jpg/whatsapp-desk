@@ -11,6 +11,7 @@ const ICONS = {
   team: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.4"/><path d="M17 14c2.2 0 4 1.8 4 4"/>',
   box: '<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
   cog: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  cart: '<circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.7 12.4a2 2 0 0 0 2 1.6h8.2a2 2 0 0 0 2-1.5L21.5 8H6"/>',
   send: '<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
   phone: '<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
@@ -204,7 +205,7 @@ const NAV = [['overview', 'home', 'Overview'], ['inbox', 'inbox', 'WhatsApp'], [
 const navAllowed = () => NAV.filter(n => ((n[0] !== 'settings' && n[0] !== 'scan' && n[0] !== 'integrations' && n[0] !== 'itemsync' && n[0] !== 'reports' && n[0] !== 'daily' && n[0] !== 'orgs' && n[0] !== 'links' && n[0] !== 'groups' && n[0] !== 'social' && n[0] !== 'prodstats') || isAdmin()) && (n[0] !== 'retail' || canRetail()));
 // ...minus the ones this person chose to hide (their own choice only; hidden sections keep running in the background)
 const navShown = () => { const h = (S.me && S.me.hiddenNav) || []; return navAllowed().filter(n => n[0] === 'settings' || !h.includes(n[0])); };
-const navButtons = () => navShown().map(([k, i, l]) => `<button data-v="${k}" title="${l}" class="${S.view === k ? 'on' : ''}">${ic(i)}<span>${l}</span>${k === 'inbox' ? '<span class="count" id="ibadge" hidden></span>' : k === 'find' ? '<span class="count dcabadge" id="dcabadge" hidden></span>' : k === 'store' ? '<span class="count" id="stbadge" hidden></span>' : ''}</button>`).join('');
+const navButtons = () => navShown().map(([k, i, l]) => `<button data-v="${k}" title="${l}" class="${S.view === k ? 'on' : ''}">${ic(i)}<span>${l}</span>${k === 'inbox' ? '<span class="count" id="ibadge" hidden></span>' : k === 'find' ? '<span class="count dcabadge" id="dcabadge" hidden></span>' : ''}</button>`).join('');
 // the name and logo chosen in Settings → Login page (and the business name) are used inside the app too: sidebar, empty chat, browser tab
 function brandInfo() {
   let lp = {}; try { lp = JSON.parse((S.settings && S.settings.loginPage) || '{}') || {}; } catch {}
@@ -460,14 +461,18 @@ function viewOrgs() {
 async function reload() { const d = await api('/bootstrap'); Object.assign(S, { ownOnly: !!d.ownOnly, retailRegionList: d.retailRegionList || S.retailRegionList || [], agents: d.agents, orgs: d.organizations, settings: d.settings, convs: d.conversations, orderCount: d.orderCount }); }
 
 // ---------- orders ----------
+// The Order tracking page asks the server for the rows it shows (search, company and "added" filters are done there) and the small totals,
+// instead of downloading every order of every company at each visit.
+const ordersPageUrl = () => `/orders/page?limit=200&today=${ymd()}${S.orderQ ? '&q=' + encodeURIComponent(S.orderQ) : ''}${S.orderSrc ? '&src=' + encodeURIComponent(S.orderSrc) : ''}${S.orderAdd ? '&add=' + encodeURIComponent(S.orderAdd) : ''}`;
+const EMPTY_PAGE = { rows: [], total: 0, matched: 0, counts: {}, today: 0, yday: 0, week: 0, by: {}, more: false };
 async function viewOrders() {
   // show what we already have straight away (or a loading card on the very first visit), then refresh quietly
   if (S.ordersLoaded) drawOrders(); else $('#main').innerHTML = `<div class="page">${pageHead('Order tracking', 'Loading orders…')}<div class="card pad"><div class="hint">Loading…</div></div></div>`;
-  const [d, sy] = await Promise.all([api('/orders'), api('/sources')]);
-  if (S.view !== 'orders') { S.orders = d.orders; S.ordersLoaded = true; S.orderCount = d.orders.length; S.srcs = sy.sources; S.ms = sy.ms; S.scan = sy.scan; return; }
+  const key = ordersPageUrl(), [pg, sy] = await Promise.all([api(key), api('/sources')]);
+  pg._key = key; S.orderPage = pg; S.ordersLoaded = true; S.orderCount = pg.total; S.srcs = sy.sources; S.ms = sy.ms; S.scan = sy.scan;
+  if (S.view !== 'orders') return;
   const typing = document.activeElement && document.activeElement.id === 'oq';
-  S.orders = d.orders; S.ordersLoaded = true; S.orderCount = d.orders.length; S.srcs = sy.sources; S.ms = sy.ms; S.orderIdx = null;
-  if (!typing) drawOrders(); else { const f = window.__ordersRows; f && f(); }
+  if (!typing) drawOrders(); else { const f = window.__ordersRows; f && f(true); }
 }
 const ago = t => { if (!t) return 'never'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; };
 const needsMs = e => /error 401|unauthenticated|without a Microsoft sign-in/i.test(e || '');
@@ -506,10 +511,53 @@ function srcCard(s) {
     <div class="row" style="flex-wrap:wrap"><input type="text" data-f="name" style="width:150px" value="${esc(s.name)}" title="Company / sheet name" ${ad ? '' : 'disabled'}>
       <input type="text" data-f="url" style="flex:1;min-width:240px" placeholder="OneDrive / SharePoint share link, or leave empty and upload a file below" value="${esc(s.url)}" ${ad ? '' : 'disabled'}>
       <select data-f="minutes" style="width:auto" ${ad ? '' : 'disabled'}>${[1, 2, 5, 10, 15, 30, 60].map(n => `<option value="${n}" ${n === s.minutes ? 'selected' : ''}>every ${n} min</option>`).join('')}</select>
-      ${ad ? `<button class="btn primary" data-a="save">Save</button>${on ? '<button class="btn" data-a="sync">Sync now</button>' : ''}<button class="btn" data-a="cols">${ic('cog')} Columns</button><button class="btn danger" data-a="del" title="Remove this sheet and its orders">${ic('trash')}</button>` : ''}</div>
+      ${ad ? `<button class="btn primary" data-a="save">Save</button>${on ? '<button class="btn" data-a="sync">Sync now</button>' : s.stored ? '<button class="btn" data-a="sync" title="Read the file you uploaded again (for example after the file it copies from changed)">Read again</button>' : ''}<button class="btn" data-a="cols">${ic('cog')} Columns</button><button class="btn danger" data-a="del" title="Remove this sheet and its orders">${ic('trash')}</button>` : ''}</div>
     ${on || !ad ? '' : `<div style="margin-top:12px"><label class="drop" for="file_${s.id}" data-drop="${s.id}" style="padding:16px">${ic('up')}<b>Drop ${esc(s.name)}'s Excel file here, or click to browse</b><input type="file" id="file_${s.id}" data-file="${s.id}" accept=".xlsx" hidden></label>
       <div class="row" style="margin-top:8px;gap:18px;flex-wrap:wrap"><label class="row" style="gap:6px"><input type="radio" name="mode_${s.id}" value="replace" checked> Replace this company's orders</label><label class="row" style="gap:6px"><input type="radio" name="mode_${s.id}" value="merge"> Merge — update matching IDs, keep the rest</label></div></div>`}
+    ${oldFilesBox(s, ad)}
   </div>`;
+}
+
+// Older files of the same company (last year's sheet, an archive ...): each is read with its own Columns and its orders are kept next to the main sheet's.
+function oldFilesBox(s, ad) {
+  const fl = s.files || []; if (!fl.length && !ad) return '';
+  const row = f => {
+    const on = !!f.url, pill = on ? (f.lastError ? '<span class="pill red">Sync problem</span>' : f.lastSync ? `<span class="pill green">Live · synced ${ago(f.lastSync)}</span>` : '<span class="pill amber">Waiting for first sync</span>') : f.stored ? '<span class="pill blue">Uploaded file</span>' : '<span class="pill amber">No file yet</span>';
+    return `<div class="row" data-fid="${f.id}" style="gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:12px;margin-top:8px"><div style="flex:1;min-width:200px"><b>${esc(f.name)}</b> ${pill}<div class="hint">${f.orders} order${f.orders === 1 ? '' : 's'}${on ? ' · reads its link every ' + f.minutes + ' min' : ''}</div>${f.lastError ? `<div class="hint" style="color:var(--red);word-break:break-word">${esc(f.lastError)}</div>` : ''}</div>
+      ${ad ? `${on ? '<button class="btn sm" data-pa="sync">Sync now</button>' : `<label class="btn sm" style="cursor:pointer" title="Upload a newer copy of this file">${ic('up')} ${f.stored ? 'Replace file' : 'Upload file'}<input type="file" data-pfile="${f.id}" accept=".xlsx,.xlsm" hidden></label>${f.stored ? '<button class="btn sm" data-pa="sync" title="Read the uploaded file again">Read again</button>' : ''}`}<button class="btn sm" data-pa="edit" title="Rename, or set a link">Edit</button><button class="btn sm" data-pa="cols">${ic('cog')} Columns</button><button class="btn sm danger" data-pa="del" title="Remove this old file and its orders">${ic('trash')}</button>` : ''}</div>`;
+  };
+  return `<div style="margin-top:16px;padding-top:14px;border-top:1px dashed var(--line)"><div class="row" style="justify-content:space-between;gap:10px;flex-wrap:wrap"><div style="flex:1;min-width:260px"><b>Old sheets of ${esc(s.name)}</b> <span class="hint">${fl.length ? fl.length + ' file' + (fl.length === 1 ? '' : 's') : ''}</span><div class="hint">Older files of this company. Their orders can be searched here and by customers on WhatsApp, and the main sheet above stays the live one. An order found in both is kept once.</div></div>${ad ? `<button class="btn sm" data-a="addold">${ic('plus')} Add old sheet</button>` : ''}</div>${fl.map(row).join('')}</div>`;
+}
+
+// Add old sheets: pick one or many Excel files (each becomes its own old sheet), or paste a link. Edit: rename / change the link.
+function oldSheetModal(s, f) {
+  modal(`<h3>${f ? 'Edit old sheet' : 'Add old sheets to ' + esc(s.name)}</h3>
+    ${f ? '' : `<p class="hint" style="margin:-8px 0 14px">Choose one or many Excel files: each becomes its own old sheet, named after its file. Or paste a OneDrive / SharePoint link for one.</p>`}
+    <div class="field"><label>Name ${f ? '' : '<span class="hint">(optional when you choose files)</span>'}</label><input type="text" id="on" value="${esc(f ? f.name : '')}" placeholder="e.g. 2024 old sheet"></div>
+    <div class="field"><label>OneDrive / SharePoint share link <span class="hint">(optional)</span></label><input type="text" id="ou" value="${esc(f ? f.url : '')}" placeholder="https://1drv.ms/x/…"></div>
+    ${f ? `<div class="field"><label>Check for changes</label><select id="om">${[5, 15, 30, 60, 240, 1440].map(n => `<option value="${n}" ${n === f.minutes ? 'selected' : ''}>every ${n >= 60 ? n / 60 + ' h' : n + ' min'}</option>`).join('')}</select></div>`
+      : `<div class="field"><label>Excel files</label><input type="file" id="of" accept=".xlsx,.xlsm" multiple></div>
+    <label class="row" style="gap:8px;margin:4px 0 14px"><input type="checkbox" id="oc" checked> Start with the same Columns settings as the main sheet <span class="hint">(you can change them for each old sheet)</span></label>`}
+    <div class="acts"><button class="btn" id="cx">Cancel</button><button class="btn primary" id="sv">${f ? 'Save' : 'Add'}</button></div>`, (bg, close) => {
+    $('#cx', bg).onclick = close;
+    $('#sv', bg).onclick = async e => {
+      const btn = e.target, name = $('#on', bg).value.trim(), link = $('#ou', bg).value.trim(), files = f ? [] : [...($('#of', bg).files || [])];
+      if (!f && !files.length && !link) return toast('Choose one or more Excel files, or paste a link.', true);
+      btn.disabled = true; const label = btn.textContent;
+      try {
+        if (f) { await api(`/sources/${s.id}/files/${f.id}`, { method: 'PUT', body: { name: name || f.name, url: link, minutes: $('#om', bg).value, syncNow: !!link } }); close(); toast('Saved'); return viewOrders(); }
+        const copyCfg = $('#oc', bg).checked, done = [], bad = [];
+        if (link && !files.length) { await api(`/sources/${s.id}/files`, { method: 'POST', body: { name: name || 'Old sheet', url: link, copyCfg } }); done.push(0); }
+        for (const [i, file] of files.entries()) {
+          btn.textContent = `Reading ${i + 1} of ${files.length}…`;
+          const nm = (files.length === 1 && name) || file.name.replace(/\.[^.]+$/, '');
+          let made; try { made = await api(`/sources/${s.id}/files`, { method: 'POST', body: { name: nm, copyCfg } }); } catch (err) { bad.push(`${nm}: ${err.message}`); continue; }
+          try { const r = await api(`/sources/${s.id}/files/${made.id}/upload?mode=replace`, { method: 'POST', raw: await file.arrayBuffer() }); done.push(r.total); } catch (err) { bad.push(`${nm}: ${err.message}`); }
+        }
+        close(); toast(`${done.length} old sheet${done.length === 1 ? '' : 's'} added${done.length && done[0] ? ` (${done.reduce((a, b) => a + b, 0)} orders)` : ''}${bad.length ? '. Problem: ' + bad.join(' · ') + ' — open its Columns to fix' : ''}`, !!bad.length); viewOrders();
+      } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = label; }
+    };
+  });
 }
 
 function addSheet() {
@@ -534,49 +582,56 @@ function addedOk(o, mode) { // by the DC date / order date written in the sheet
   return mode === 'today' ? d === ymd() : mode === 'yday' ? d === ymd(1) : d >= ymd(6) && d <= ymd();
 }
 function newTodayCard() {
-  const D0 = ymd(), D1 = ymd(1), D6 = ymd(6), today = [], by = {}; let y = 0, w = 0;
-  for (const o of S.orders) { const d = o.orderDay || ''; if (!d) continue; if (d >= D6 && d <= D0) w++; if (d === D0) { today.push(o); const k = o.src || o.company || ''; by[k] = (by[k] || 0) + 1; } else if (d === D1) y++; }
+  const P = S.orderPage || EMPTY_PAGE, by = P.by || {};
   const name = id => { const s = (S.srcs || []).find(x => x.id === id); return s ? s.name : id || 'Other'; };
   return `<div class="card pad" style="margin-bottom:16px"><div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px">
-    <div><div class="h3" style="margin:0">New POs added today</div><div class="hint" style="margin-top:4px">Counted from the DC date / order date in each company sheet. Yesterday: <b>${y}</b> · Last 7 days: <b>${w}</b> · Total: <b>${S.orders.length}</b></div></div>
-    <div style="font-size:30px;font-weight:800;line-height:1">${today.length}</div></div>
+    <div><div class="h3" style="margin:0">New POs added today</div><div class="hint" style="margin-top:4px">Counted from the DC date / order date in each company sheet. Yesterday: <b>${P.yday}</b> · Last 7 days: <b>${P.week}</b> · Total: <b>${P.total}</b></div></div>
+    <div style="font-size:30px;font-weight:800;line-height:1">${P.today}</div></div>
     <div class="chips" style="margin-top:10px">${Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, n]) => `<button class="pill violet" data-nt="${esc(k)}" style="cursor:pointer;border:0" title="Show only these">${esc(name(k))} · ${n}</button>`).join('') || '<span class="hint">No order in the sheets has today’s DC date / order date yet.</span>'}</div></div>`;
 }
 
 function drawOrders() {
-  const counts = {}; S.orders.forEach(o => { const k = o.status || 'Received'; counts[k] = (counts[k] || 0) + 1; });
+  const P0 = S.orderPage || EMPTY_PAGE, counts = P0.counts || {};
   const live = id => { const s = (S.srcs || []).find(x => x.id === id); return s && s.url; };
   const ad = isAdmin();
   $('#main').innerHTML = `<div class="page">${pageHead('Order tracking', ad ? 'Customers send a PO, P.R or CN number on WhatsApp and get the status and details from the matching company sheet.' : 'Orders of the companies assigned to you. Search by PO, P.R, CN, address or customer.', `${ad ? `<button class="btn primary" id="adds">${ic('plus')} Add company sheet</button>` : ''}<button class="btn" id="rcnew">${ic('print')} Tracking receipt</button><a class="btn" href="/api/orders/template?token=${encodeURIComponent(S.token)}">${ic('down')} Excel template</a>`)}
     ${ad ? msStrip() + scanStrip() : ''}
     ${ad ? newTodayCard() : ''}
     <div id="srcs" ${ad ? '' : 'hidden'}>${(S.srcs || []).map(srcCard).join('') || `<div class="card empty" style="padding:36px;margin-bottom:16px"><div><div class="big">${ic('box')}</div><b style="font-size:16px">No company sheets yet</b><div class="hint" style="margin-top:4px">${ad ? 'Press <b>Add company sheet</b>, name it (e.g. BAFL) and paste its OneDrive link or upload its Excel file.' : 'Ask an administrator to add the order sheets.'}</div></div></div>`}</div>
-    ${!ad && !S.orders.length ? `<div class="card empty" style="padding:30px;margin-bottom:16px"><div><div class="big">${ic('box')}</div><b style="font-size:16px">No company assigned to you yet</b><div class="hint" style="margin-top:4px">You see the orders of the companies the administrator assigned to you (Organizations → Handled by / Backup).</div></div></div>` : ''}
+    ${!ad && !P0.total ? `<div class="card empty" style="padding:30px;margin-bottom:16px"><div><div class="big">${ic('box')}</div><b style="font-size:16px">No company assigned to you yet</b><div class="hint" style="margin-top:4px">You see the orders of the companies the administrator assigned to you (Organizations → Handled by / Backup).</div></div></div>` : ''}
     <div class="row" style="margin-bottom:12px;flex-wrap:wrap"><div class="search" style="flex:1;min-width:220px">${ic('search')}<input type="search" id="oq" placeholder="Search PO, P.R, CN, address, customer" value="${esc(S.orderQ)}"></div>
       ${ad ? `<select id="oadd" style="width:auto">${[['', 'Added: any time'], ['today', 'Added today'], ['yday', 'Added yesterday'], ['7', 'Added last 7 days']].map(([v, l]) => `<option value="${v}" ${S.orderAdd === v ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
       ${(S.srcs || []).length > 1 ? `<select id="ocmp" style="width:auto"><option value="">All companies</option>${S.srcs.map(s => `<option value="${s.id}" ${S.orderSrc === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>` : ''}
       ${Object.entries(counts).map(([k, v]) => `<span>${orderPill(k)} <b>${v}</b></span>`).join('')}<span class="hint" id="ocount"></span></div>
     <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>PO / P.R no</th><th>Company</th><th>CN no</th><th>Details</th><th>Status</th><th>Courier</th><th>Updated</th></tr></thead><tbody id="obody"></tbody></table></div></div></div>`;
-  const rows = () => {
-    const q = S.orderQ.toLowerCase(), l = [], hay = o => o._h || (Object.defineProperty(o, '_h', { value: JSON.stringify(Object.values(o)).toLowerCase(), enumerable: false }), o._h);
-    for (const o of S.orders) { if ((!S.orderSrc || o.src === S.orderSrc) && addedOk(o, S.orderAdd) && (!q || hay(o).includes(q))) { l.push(o); if (l.length >= 400) break; } }
-    const cnt = $('#ocount'); if (cnt) cnt.textContent = `${l.length >= 400 ? '400+' : l.length} shown`;
-    $('#obody').innerHTML = l.map(o => `<tr data-id="${esc(o.orderId)}" data-src="${esc(o.src || '')}"><td><b>${esc(o.po || o.orderId)}</b><div class="hint">${o.pr ? 'PR ' + esc(o.pr) : ''}${o.customer ? ' · ' + esc(o.customer) : ''}</div></td><td><span class="pill violet">${esc(o.company || '—')}</span></td><td>${esc(o.cn || '—')}</td>
+  const draw = P => {
+    const l = P.rows, cnt = $('#ocount'); if (cnt) cnt.textContent = P.more ? `${l.length} of ${P.matched} shown · type to narrow down` : `${l.length} shown`;
+    const body = $('#obody'); if (!body) return;
+    body.innerHTML = l.map(o => `<tr data-id="${esc(o.orderId)}" data-src="${esc(o.src || '')}"><td><b>${esc(o.po || o.orderId)}</b><div class="hint">${o.pr ? 'PR ' + esc(o.pr) : ''}${o.customer ? ' · ' + esc(o.customer) : ''}</div></td><td><span class="pill violet">${esc(o.company || '—')}</span>${o.part ? '<div class="hint">old sheet</div>' : ''}${o.fi ? '<div class="hint" title="Found in DC items sync; the sheet has no row for it yet">from DC items</div>' : ''}</td><td>${esc(o.cn || '—')}</td>
       <td class="hint" style="max-width:340px">${esc((o.extra || []).filter(x => /address|location|branch/i.test(x[0])).map(x => x[1]).join(' ') || o.notes || '')}${wooLinks(o)}${(o.extra || []).length ? `<div>${esc((o.extra || []).filter(x => !/address|location|branch/i.test(x[0])).slice(0, 4).map(x => x[0] + ': ' + x[1]).join(' · '))}</div>` : ''}</td>
-      <td><select class="st" style="width:auto;padding:4px 8px" ${o.woo ? 'disabled title="This order comes from your WooCommerce shop: change its status in WordPress"' : live(o.src) ? 'disabled title="This sheet is read live: change the status in its Excel file"' : ''}>${[...new Set([o.status || 'Pending', ...ORDER_STATUSES])].map(s => `<option ${s === (o.status || 'Pending') ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>${o.receivedBy ? `<div class="hint" title="Received by">✔ ${esc(o.receivedBy)}</div>` : ''}</td>
-      <td>${o.trackUrl && /^https?:/.test(o.trackUrl) ? `<a href="${esc(o.trackUrl)}" target="_blank" rel="noopener" title="Track CN ${esc(o.cn || '')} on the courier website" style="color:var(--brand);font-weight:600">${esc(o.courier || 'Track')} ↗</a>` : esc(o.courier || '—')}</td><td>${esc(o.updated || '')}</td></tr>`).join('') || `<tr><td colspan="7"><div class="empty" style="padding:30px">No orders yet. Add a company sheet above.</div></td></tr>`;
+      <td><select class="st" style="width:auto;padding:4px 8px" ${o.woo ? 'disabled title="This order comes from your WooCommerce shop: change its status in WordPress"' : live(o.src) && !o.part && !o.fi ? 'disabled title="This sheet is read live: change the status in its Excel file"' : ''}>${[...new Set([o.status || 'Pending', ...ORDER_STATUSES])].map(s => `<option ${s === (o.status || 'Pending') ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>${o.receivedBy ? `<div class="hint" title="Received by">✔ ${esc(o.receivedBy)}</div>` : ''}</td>
+      <td>${o.trackUrl && /^https?:/.test(o.trackUrl) ? `<a href="${esc(o.trackUrl)}" target="_blank" rel="noopener" title="Track CN ${esc(o.cn || '')} on the courier website" style="color:var(--brand);font-weight:600">${esc(o.courier || 'Track')} ↗</a>` : esc(o.courier || '—')}</td><td>${esc(o.updated || '')}</td></tr>`).join('') || `<tr><td colspan="7"><div class="empty" style="padding:30px">${S.orderQ || S.orderSrc || S.orderAdd ? 'No order matches.' : 'No orders yet. Add a company sheet above.'}</div></td></tr>`;
   };
-  rows(); window.__ordersRows = rows;
+  // fresh = the page was just fetched by viewOrders for these very filters, so it is drawn without asking again
+  const rows = async fresh => {
+    const key = ordersPageUrl();
+    if (fresh === true && S.orderPage && S.orderPage._key === key) return draw(S.orderPage);
+    const my = S._ordReq = (S._ordReq || 0) + 1, cnt = $('#ocount'); if (cnt) cnt.textContent = 'Searching…';
+    let P; try { P = await api(key); } catch (err) { if (cnt) cnt.textContent = ''; return toast(err.message, true); }
+    if (my !== S._ordReq || S.view !== 'orders') return;   // a newer search is already running
+    P._key = key; S.orderPage = P; draw(P);
+  };
+  rows(true); window.__ordersRows = rows;
   if ($('#adds')) $('#adds').onclick = addSheet;
   if ($('#rcnew')) $('#rcnew').onclick = () => openReceipt();
   if ($('#msbtn')) $('#msbtn').onclick = msSetup;
-  $('#oq').oninput = e => { S.orderQ = e.target.value; rows(); };
+  $('#oq').oninput = e => { S.orderQ = e.target.value; clearTimeout(S._oqT); S._oqT = setTimeout(rows, 200); };
   if ($('#oadd')) $('#oadd').onchange = e => { S.orderAdd = e.target.value; rows(); };
   document.querySelectorAll('[data-nt]').forEach(b => b.onclick = () => { S.orderSrc = b.dataset.nt; S.orderAdd = 'today'; drawOrders(); });
   if ($('#ocmp')) $('#ocmp').onchange = e => { S.orderSrc = e.target.value; rows(); };
   $('#obody').onchange = async e => {
     if (!e.target.classList.contains('st')) return; const tr = e.target.closest('tr'), id = tr.dataset.id;
-    try { const o = await api('/orders/' + encodeURIComponent(id), { method: 'PATCH', body: { status: e.target.value } }); Object.assign(S.orders.find(x => x.orderId === id && (x.src || '') === tr.dataset.src), o); toast('Status updated — customers will see it right away'); } catch (err) { toast(err.message, true); }
+    try { await api('/orders/' + encodeURIComponent(id), { method: 'PATCH', body: { status: e.target.value } }); toast('Status updated — customers will see it right away'); rows(); } catch (err) { toast(err.message, true); }
   };
   const up = async (sid, f) => {
     if (!f) return; const mode = ($(`input[name=mode_${sid}]:checked`) || { value: 'replace' }).value;
@@ -584,11 +639,28 @@ function drawOrders() {
     catch (err) { toast(err.message, true); }
   };
   const box = $('#srcs');
-  box.onchange = e => { if (e.target.dataset.file) up(e.target.dataset.file, e.target.files[0]); };
+  box.onchange = async e => {
+    if (e.target.dataset.file) return up(e.target.dataset.file, e.target.files[0]);
+    if (e.target.dataset.pfile && e.target.files[0]) {   // a newer copy of an old sheet
+      const sid = e.target.closest('[data-sid]').dataset.sid, fid = e.target.dataset.pfile; toast('Reading the file…');
+      try { const r = await api(`/sources/${sid}/files/${fid}/upload?mode=replace`, { method: 'POST', raw: await e.target.files[0].arrayBuffer() }); toast(`${r.total} orders read${(r.warnings || []).length ? '. ' + r.warnings.join(' ') : ''}`); viewOrders(); } catch (err) { toast(err.message, true); }
+    }
+  };
   box.onclick = async e => {
     const card = e.target.closest('[data-sid]'); if (!card) return; const sid = card.dataset.sid, s = S.srcs.find(x => x.id === sid), btn = e.target.closest('button'); if (!btn) return;
     if (btn.dataset.ms) return msSetup();
+    if (btn.dataset.pa) {   // a button of an old sheet
+      const fid = btn.closest('[data-fid]').dataset.fid, f = (s.files || []).find(x => x.id === fid), pa = btn.dataset.pa;
+      try {
+        if (pa === 'cols') return sheetSetup(sid, fid);
+        if (pa === 'edit') return oldSheetModal(s, f);
+        if (pa === 'sync') { btn.disabled = true; btn.textContent = 'Reading…'; try { const r = await api(`/sources/${sid}/files/${fid}/sync`, { method: 'POST' }); toast(`${r.count} orders read from ${f.name}`); } catch (err) { toast(err.message, true); } return viewOrders(); }
+        if (pa === 'del' && await gconfirm(`Remove the old sheet "${f.name}" and its ${f.orders} orders from the app? (Your Excel file is not touched.)`)) { await api(`/sources/${sid}/files/${fid}`, { method: 'DELETE' }); toast('Old sheet removed'); viewOrders(); }
+      } catch (err) { toast(err.message, true); }
+      return;
+    }
     const a = btn.dataset.a, val = f => $(`[data-f=${f}]`, card).value;
+    if (a === 'addold') return oldSheetModal(s);
     try {
       if (a === 'save') { btn.disabled = true; const r = await api('/sources/' + sid, { method: 'PUT', body: { name: val('name'), url: val('url'), minutes: val('minutes') } }); toast(r.lastError ? 'Saved, but the sheet could not be read — see the red message' : 'Saved', !!r.lastError); viewOrders(); }
       if (a === 'sync') { btn.disabled = true; btn.textContent = 'Syncing…'; try { const r = await api(`/sources/${sid}/sync`, { method: 'POST' }); toast(`Synced ${r.count} orders for ${s.name}`); } catch (err) { toast(err.message, true); } viewOrders(); }
@@ -772,26 +844,25 @@ function viewSettings() {
           <div class="hint">The round button at the bottom right that lets you chat as a pretend customer. Untick to hide it for everyone; tick it again whenever you need it.</div></div>`;
   const ms = `<p class="hint" style="margin-bottom:12px">Only needed for OneDrive / Excel order sheets. Lets the desk sign in to Microsoft once so private OneDrive and SharePoint links connect without the "unauthenticated" error.</p><button class="btn primary" id="msopen">Set up Microsoft sign-in</button>`;
   $('#main').innerHTML = `<div class="page">${pageHead('Settings', 'Everything the bot says, how it connects to WhatsApp, and how the sign-in page looks.', `<button class="btn" id="sec-all"></button><button class="btn primary" id="save">Save changes</button>`)}
-    <div class="set-cols">
-      <div class="set-col">${secHTML('bot', 'Bot messages', bot, { sub: 'What the bot says to customers' })}</div>
-      <div class="set-col">
+    <div class="set-list">
+        ${secHTML('bot', 'Bot messages', bot, { sub: 'What the bot says to customers' })}
         ${secHTML('dl', 'Downloads', `<p class="hint" style="margin-bottom:12px">Choose whether files ask “Save as” (like Chrome) or save automatically into a folder you pick. This is remembered on this computer and you can change it any time.</p><button class="btn primary" id="dlopen">${ic('down')} Download location…</button>`, { sub: 'Where downloaded files are saved' })}
         ${secHTML('dca', 'DC pending alerts', '<div class="hint">Loading…</div>', { bodyId: 'dcacfg', sub: 'Warn a person about DCs not dispatched after some days' })}
+        ${secHTML('amail', 'Auto mail & dispatch follow-up', '<div class="hint">Loading…</div>', { bodyId: 'amcard', sub: 'Answer status e-mails by itself and chase pending dispatch on WhatsApp' })}
         ${secHTML('test', 'Test phone', tp, { sub: 'Chat as a pretend customer' })}
         ${secHTML('wa', 'WhatsApp connection', '<div class="hint">Loading…</div>', { bodyId: 'wacard', sub: 'Link your number' })}
         ${secHTML('wapost', 'Posting number', '<div class="hint">Loading…</div>', { bodyId: 'wapostcard', sub: 'Second WhatsApp: Status, Channels and posts only' })}
         ${secHTML('menu', 'My menu sections', '', { bodyId: 'navcard', sub: 'Hide the sections you do not use' })}
         ${secHTML('ms', 'Microsoft app (client) ID', ms, { sub: 'OneDrive / Excel sign-in' })}
-      </div>
+        ${secHTML('login', 'Login page', '<div class="hint">Loading…</div>', { bodyId: 'lpcard', sub: 'Change everything on the sign-in screen and see it live' })}
     </div>
-    <div class="set-full">${secHTML('login', 'Login page', '<div class="hint">Loading…</div>', { bodyId: 'lpcard', sub: 'Change everything on the sign-in screen and see it live' })}</div>
   </div>`;
   wireSections($('#main'));
-  const allBtn = $('#sec-all'), tops = () => $$('.set-cols>.set-col>.sec, .set-full>.sec');
+  const allBtn = $('#sec-all'), tops = () => $$('.set-list>.sec');
   const allLabel = () => { allBtn.innerHTML = `${ic('chev')} ${tops().every(x => x.classList.contains('shut')) ? 'Expand all' : 'Collapse all'}`; };
   allBtn.onclick = () => { const shut = !tops().every(x => x.classList.contains('shut')); tops().forEach(x => secToggle(x, !shut)); allLabel(); };
-  $$('.set-cols .sec-h, .set-full .sec-h').forEach(h => h.addEventListener('click', allLabel)); allLabel();
-  navPicker($('#navcard')); lpEditor($('#lpcard')); if (typeof dcaSettingsCard === 'function') dcaSettingsCard($('#dcacfg'));
+  $$('.set-list>.sec>.sec-h').forEach(h => h.addEventListener('click', allLabel)); allLabel();
+  navPicker($('#navcard')); lpEditor($('#lpcard')); if (typeof dcaSettingsCard === 'function') dcaSettingsCard($('#dcacfg')); if (typeof amSettingsCard === 'function') amSettingsCard($('#amcard'));
   $('#msopen').onclick = msSetup; $('#dlopen').onclick = () => window.DL && DL.openSettings(); renderWaCard(); if (typeof renderWaPostCard === 'function') renderWaPostCard();
   let openSrc = null;
   api('/sources').then(r => { const on = new Set(String(S.settings.openTrackSrc || '').split(',').filter(Boolean)); openSrc = r.sources || []; const h = $('#ot-src'); if (!h) return;

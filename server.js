@@ -55,6 +55,7 @@ const json = (res, code, obj) => { // gzip big answers (the mailbox list is hund
   if (!gz) { res.writeHead(code, { 'Content-Type': 'application/json' }); return res.end(body); }
   zlib.gzip(body, { level: 4 }, (err, z) => { if (err) { res.writeHead(code, { 'Content-Type': 'application/json' }); return res.end(body); } res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' }); res.end(z); });
 };
+const staged = new Map();   // files chosen in the Columns screen, kept for a few minutes (sha256 -> bytes), so the browser need not upload them at every click
 const readBody = (req, limit = 12e6) => new Promise((ok, fail) => {
   const chunks = []; let n = 0;
   req.on('data', c => { n += c.length; if (n > limit) { fail(new Error('Upload too large')); req.destroy(); } else chunks.push(c); });
@@ -497,6 +498,14 @@ async function api(req, res, url) {
   if (p === '/api/me/mail-default' && m === 'PUT') { const b = await readJson(req), id = String(b.accountId || ''); if (id && !inbox.accounts().some(a => a.id === id)) return json(res, 400, { error: 'That mailbox is not connected' }); me.mailDefault = id; store.save(); return json(res, 200, { ok: true, accountId: id }); }
   if (p === '/api/me/signature' && m === 'GET') return json(res, 200, signature.view(me));
   if (p === '/api/me/signature' && m === 'PUT') { try { return json(res, 200, signature.set(me, await readJson(req))); } catch (e) { return json(res, 400, { error: e.message }); } }
+  // my own auto reply: each person's switch, the companies they answer for and their drafts (the administrator decides who may use it)
+  if (p === '/api/me/automail' && m === 'GET') return json(res, 200, require('./lib/automail').selfView(me));
+  if (p === '/api/me/automail' && m === 'PUT') return json(res, 200, require('./lib/automail').selfSet(me, await readJson(req)));
+  { const am = /^\/api\/me\/automail\/pending\/([^/]+)\/(send|discard)$/.exec(p); if (am && m === 'POST') { const A = require('./lib/automail'); try { const b = await readJson(req); if (am[2] === 'send') await A.sendOwn(me, am[1], b.text); else A.discardOwn(me, am[1]); return json(res, 200, A.selfView(me)); } catch (e) { return json(res, 400, { error: e.message }); } } }
+  if (p === '/api/automail' && m === 'GET') { if (!need()) return; return json(res, 200, require('./lib/automail').publicConfig()); }
+  if (p === '/api/automail' && m === 'PUT') { if (!need()) return; return json(res, 200, require('./lib/automail').setConfig(await readJson(req))); }
+  if (p === '/api/automail/test' && m === 'POST') { if (!need()) return; try { return json(res, 200, await require('./lib/automail').dryRun(await readJson(req))); } catch (e) { return json(res, 400, { error: e.message }); } }
+  { const am = /^\/api\/automail\/(pending|jobs)\/([^/]+)\/(send|discard|close)$/.exec(p); if (am && m === 'POST') { if (!need()) return; const A = require('./lib/automail'); try { const b = await readJson(req); if (am[1] === 'pending' && am[3] === 'send') await A.sendItem(am[2], b.text); else if (am[1] === 'pending' && am[3] === 'discard') A.discardItem(am[2]); else if (am[1] === 'jobs' && am[3] === 'close') A.closeJob(am[2]); else return json(res, 404, { error: 'Not found' }); return json(res, 200, A.publicConfig()); } catch (e) { return json(res, 400, { error: e.message }); } } }
   if (p === '/api/ai/config' && m === 'GET') return json(res, 200, ai.publicConfig());
   if (p === '/api/ai/config' && m === 'PUT') { if (!need()) return; return json(res, 200, ai.setConfig(await readJson(req))); }
 
@@ -563,6 +572,27 @@ async function api(req, res, url) {
   }
 
   // orders / tracking sheets (one sheet per company, e.g. BAFL; customers can search all of them)
+  // Order tracking page: only the rows that are shown (search / company / added-day done HERE), plus the small totals, instead of every order of every company.
+  if (p === '/api/orders/page' && m === 'GET') {
+    const gate = orderGate(me), g = k => url.searchParams.get(k) || '', q = g('q').trim().toLowerCase(), src = g('src'), add = ['today', 'yday', '7'].includes(g('add')) ? g('add') : '', limit = Math.min(1000, Math.max(20, +g('limit') || 200));
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(g('today')) ? g('today') : new Date().toISOString().slice(0, 10), back = n => { const d = new Date(day + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); }, d1 = back(1), d6 = back(6);
+    // the text searched for each order is built once and kept; it is rebuilt when something typed in the app changes the order (status, CN, PO ...)
+    const hay = o => { const sig = o.status + '|' + o.cn + '|' + o.po + '|' + o.pr + '|' + o.courier + '|' + o.receivedBy + '|' + o.updated + '|' + o.notes + '|' + o.editedAt + '|' + o.dc; if (o._hs !== sig) { Object.defineProperty(o, '_h', { value: JSON.stringify(Object.values(o)).toLowerCase(), enumerable: false, configurable: true, writable: true }); Object.defineProperty(o, '_hs', { value: sig, enumerable: false, configurable: true, writable: true }); } return o._h; };
+    const addr = /address|location|branch/i, counts = {}, by = {}, rows = []; let total = 0, matched = 0, today = 0, yday = 0, week = 0;
+    for (const o of db.orders) {
+      if (!gate(o)) continue; total++;
+      const st = o.status || 'Received'; counts[st] = (counts[st] || 0) + 1;
+      const d = o.orderDay || ''; if (d) { if (d >= d6 && d <= day) week++; if (d === day) { today++; const k = o.src || o.company || ''; by[k] = (by[k] || 0) + 1; } else if (d === d1) yday++; }
+      if (src && o.src !== src) continue;
+      if (add && !(d && (add === 'today' ? d === day : add === 'yday' ? d === d1 : d >= d6 && d <= day))) continue;
+      if (q && !hay(o).includes(q)) continue;
+      matched++; if (rows.length >= limit) continue;
+      const ex = (o.extra || []).map(([l, v, vis]) => [l, String(v == null ? '' : v).slice(0, 200), vis]);
+      rows.push({ orderId: o.orderId, po: o.po, pr: o.pr, cn: o.cn, dc: o.dc, company: o.company, src: o.src, part: o.part || '', fi: o.fromItems ? 1 : 0, customer: o.customer, status: o.status, courier: o.courier, receivedBy: o.receivedBy, updated: orders.isUrl(o.updated) ? '' : o.updated, notes: o.notes, woo: o.woo,
+        extra: [...ex.filter(x => addr.test(x[0])).slice(0, 2), ...ex.filter(x => !addr.test(x[0])).slice(0, 4)], trackUrl: orders.isUrl(o.link) ? o.link : orders.trackUrl(o) });
+    }
+    return json(res, 200, { rows, total, matched, counts, today, yday, week, by, more: matched > rows.length });
+  }
   if (p === '/api/orders' && m === 'GET') return json(res, 200, { orders: db.orders.filter(orderGate(me)).map(o => ({ ...o, trackUrl: orders.isUrl(o.link) ? o.link : orders.trackUrl(o) })) });
   if (p === '/api/orders/summary' && m === 'GET') { // per company: how many are dispatched / self / pending in the chosen days (small, so the Overview opens fast)
     // the days are the ones written in each sheet's DC date / order date column (not the moment the sheet was synced)
@@ -609,26 +639,41 @@ async function api(req, res, url) {
     try { const s = sync.add(await readJson(req)); if (s.url) await sync.syncNow(s.id).catch(() => {}); return json(res, 200, sync.view(s)); }
     catch (e) { return json(res, 400, { error: e.message }); }
   }
-  if ((mt = p.match(/^\/api\/sources\/([\w-]+)(?:\/(sync|upload|config|inspect))?$/))) {
+  if ((mt = p.match(/^\/api\/sources\/([\w-]+)\/files$/)) && m === 'POST') {   // add an OLD file to a company
+    const s = sync.get(mt[1]); if (!s || !srcGate(me, s)) return json(res, 404, { error: 'That sheet no longer exists' }); if (!need()) return;
+    try { const t = sync.addPart(s.id, await readJson(req)); if (t.url) await sync.syncNow(t.id).catch(() => {}); return json(res, 200, sync.fileView(s, t)); }
+    catch (e) { return json(res, 400, { error: e.message }); }
+  }
+  if ((mt = p.match(/^\/api\/sources\/([\w-]+)(?:\/files\/([\w-]+))?(?:\/(sync|upload|config|inspect|dcfile|itemsfeed))?$/))) {
     const s = sync.get(mt[1]); if (!s || !srcGate(me, s)) return json(res, 404, { error: 'That sheet no longer exists' });
-    const act = mt[2];
-    if (!act && m === 'PUT') { if (!need()) return; try { const b = await readJson(req); const hadUrl = s.url; sync.update(s.id, b); if (s.url && (s.url !== hadUrl || b.syncNow)) await sync.syncNow(s.id).catch(() => {}); return json(res, 200, sync.view(s)); } catch (e) { return json(res, 400, { error: e.message }); } }
-    if (!act && m === 'DELETE') { if (!need()) return; sync.remove(s.id); return json(res, 200, { ok: true }); }
-    if (act === 'sync' && m === 'POST') { try { const r = await sync.syncNow(s.id, true); return json(res, 200, { ...r, ...sync.view(s) }); } catch (e) { return json(res, 400, { error: e.message }); } }
+    // t = the file this request is about: the company's main sheet, or one of its old files
+    const part = mt[2] ? (s.files || []).find(x => x.id === mt[2]) : null; if (mt[2] && !part) return json(res, 404, { error: 'That file no longer exists' });
+    const t = part || s, act = mt[3];
+    if (!act && m === 'PUT') { if (!need()) return; try { const b = await readJson(req); const hadUrl = t.url; if (part) sync.updatePart(s.id, part.id, b); else sync.update(s.id, b); if (t.url && (t.url !== hadUrl || b.syncNow)) await sync.syncNow(t.id).catch(() => {}); return json(res, 200, part ? sync.fileView(s, part) : sync.view(s)); } catch (e) { return json(res, 400, { error: e.message }); } }
+    if (!act && m === 'DELETE') { if (!need()) return; try { if (part) sync.removePart(s.id, part.id); else sync.remove(s.id); return json(res, 200, { ok: true }); } catch (e) { return json(res, 400, { error: e.message }); } }
+    if (act === 'sync' && m === 'POST') { try { const r = await sync.syncNow(t.id, true); return json(res, 200, { ...r, ...(part ? sync.fileView(s, part) : sync.view(s)) }); } catch (e) { return json(res, 400, { error: e.message }); } }
     if (act === 'upload' && m === 'POST') {
       if (!need()) return; const buf = await readBody(req);
-      if (s.url) return json(res, 400, { error: `"${s.name}" reads its Excel file from a link, so that file is the source. Remove the link first to upload a file by hand.` });
-      try { return json(res, 200, orders.importOrders(buf, url.searchParams.get('mode') === 'merge' ? 'merge' : 'replace', s)); }
+      try { return json(res, 200, await sync.importUpload(t.id, buf, url.searchParams.get('mode'))); }
       catch (e) { return json(res, 400, { error: e.message }); }
     }
-    if (act === 'config' && m === 'GET') return json(res, 200, { cfg: orders.getCfg(s), synced: !!s.url, name: s.name });
-    if (act === 'config' && m === 'PUT') { if (!need()) return; return json(res, 200, orders.setCfg(s, await readJson(req))); }
+    if (act === 'config' && m === 'GET') return json(res, 200, { cfg: orders.getCfg(t), synced: !!t.url || sync.hasStored(t.id), linked: !!t.url, name: part ? `${s.name} · ${part.name}` : s.name });
+    if (act === 'config' && m === 'PUT') { if (!need()) return; return json(res, 200, orders.setCfg(t, await readJson(req))); }
+    if (act === 'dcfile' && m === 'POST') { // the other files this sheet can copy from, their tabs and columns, and how many of this sheet's orders link up
+      if (!need()) return;
+      try { return json(res, 200, await require('./lib/dcjoin').inspect(t, await readJson(req))); } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    if (act === 'itemsfeed' && m === 'POST') { if (!need()) return; try { return json(res, 200, require('./lib/dcjoin').feedInspect(t, await readJson(req))); } catch (e) { return json(res, 400, { error: e.message }); } }
     if (act === 'inspect' && m === 'POST') { // read a file's tabs and columns without importing it
       if (!need()) return;
       try {
-        let buf = await readBody(req); if (!buf.length) buf = await sync.currentBuffer(s.id);
+        // The browser sends the chosen file once; later clicks send only its fingerprint (?h=) and the server uses the copy it kept, so a 10 MB file is not uploaded again at every click.
+        let buf = await readBody(req); const h = String(url.searchParams.get('h') || '');
+        if (buf.length) { const key = crypto.createHash('sha256').update(buf).digest('hex'); const kept = staged.get(key); if (kept) buf = kept; else { staged.set(key, buf); while (staged.size > 4) staged.delete(staged.keys().next().value); } }
+        else if (/^[a-f0-9]{64}$/.test(h)) { buf = staged.get(h); if (!buf) return json(res, 409, { error: 'send-file' }); }
+        else buf = await sync.currentBuffer(t.id);
         let c; try { c = JSON.parse(url.searchParams.get('cfg') || '{}'); } catch { c = {}; }
-        return json(res, 200, orders.inspect(buf, { ...orders.getCfg(s), ...c }));
+        return json(res, 200, orders.inspect(buf, { ...orders.getCfg(t), ...c }));
       } catch (e) { return json(res, 400, { error: e.message }); }
     }
   }
@@ -659,6 +704,9 @@ async function api(req, res, url) {
     } catch (e) { return json(res, 400, { error: e.message }); }
   }
 
+  // QR code (data URL) for the printed Address slip: GET /api/qr?text=<DC no>
+  if (p === '/api/qr' && m === 'GET') { try { const t = String(url.searchParams.get('text') || '').slice(0, 300); if (!t) return json(res, 400, { error: 'Nothing to encode.' }); return json(res, 200, { qr: await require('qrcode').toDataURL(t, { margin: 0, width: 300 }) }); } catch (e) { return json(res, 400, { error: 'QR codes need the "qrcode" package (npm install).' }); } }
+
   // Letterheads of the printed Bill / DC: anyone signed in can read the one for a company (to print), only the administrator edits them
   if (p.startsWith('/api/letterheads')) {
     try {
@@ -682,8 +730,9 @@ async function api(req, res, url) {
       if (p === '/api/itemsync/lookup-all' && m === 'POST') { await readJson(req); return json(res, 200, await itemidx.lookupAll()); }
       if (p === '/api/itemsync/lookup-stop' && m === 'POST') { await readJson(req); itemidx.stopJob(); return json(res, 200, { ok: true }); }
       if (p === '/api/itemsync/sources' && m === 'POST') { const s = itemidx.saveSource(null, await readJson(req)); return json(res, 200, { id: s.id }); }
-      if ((mt = p.match(/^\/api\/itemsync\/sources\/([\w-]+)(?:\/(sync|upload))?$/))) {
+      if ((mt = p.match(/^\/api\/itemsync\/sources\/([\w-]+)(?:\/(sync|upload|download))?$/))) {
         const id = mt[1], act = mt[2];
+        if (act === 'download' && m === 'GET') { const f = itemidx.uploadFile(id); res.writeHead(200, { 'Content-Type': /\.csv$/i.test(f.name) ? 'text/csv' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="${f.name.replace(/[^\w.\- ]+/g, '_')}"`, 'Content-Length': f.buf.length }); return res.end(f.buf); }
         if (act === 'sync' && m === 'POST') { await readJson(req); return json(res, 200, await itemidx.syncSource(id, true)); }
         if (act === 'upload' && m === 'POST') { let buf; try { buf = await readBody(req, 61e6); } catch { return fail(new Error('The file is larger than 60 MB.'), 413); } return json(res, 200, await itemidx.saveUpload(id, url.searchParams.get('name') || 'items.xlsx', buf)); }
         if (!act && m === 'PUT') { itemidx.saveSource(id, await readJson(req)); return json(res, 200, { ok: true }); }
@@ -1045,10 +1094,51 @@ async function api(req, res, url) {
     }
     // Items of a DC (Company report -> open a DC): the DC file + the items in it, tracked one by one
     if (p === '/api/pofollow/items' && m === 'GET') { const k = url.searchParams.get('key') || ''; if (!keyOk(k)) return json(res, 403, notYours); const o = dcdocs.findOrder(k); let items = []; if (o) { try { items = await dcfiles.itemsForOrderAsync(o); } catch { items = dcfiles.itemsForOrder(o); } } return json(res, 200, { items, summary: dcitems.summary(items), auto: items.some(i => i.auto), via: (items[0] && items[0].viaLabel) || '', source: (items[0] && items[0].src) || '', tab: (items[0] && items[0].tab) || '' }); }
+    // Address slip edits: kept in the app per DC (never written to the Excel sheet)
+    // The slip FORMAT of a DC: the layout of the slip tab of the sheet the DC comes from (null = the built-in layout)
+    if (p === '/api/pofollow/slipfmt' && m === 'GET') { const k = url.searchParams.get('key') || ''; if (!keyOk(k)) return json(res, 403, notYours); const o = dcdocs.findOrder(k); let f = null; if (o) { try { await itemidx.ensureLookup(o); } catch { /* the sheets are used as they are */ } try { f = itemidx.slipFormatFor(o); } catch { f = null; } } return json(res, 200, f ? { id: f.id, src: f.src, tab: f.tab, fmt: f.fmt } : { fmt: null }); }
+    if (p === '/api/pofollow/slip' && m === 'GET') { const k = url.searchParams.get('key') || ''; if (!keyOk(k)) return json(res, 403, notYours); const e = (store.db.slipEdits || {})[k]; return json(res, 200, { fields: e ? e.fields : null, by: e ? e.by : '', at: e ? e.at : 0 }); }
+    if (p === '/api/pofollow/slip' && m === 'PUT') { const b = await readJson(req), k = String(b.key || ''); if (!keyOk(k)) return json(res, 403, notYours); store.db.slipEdits = store.db.slipEdits || {}; if (b.reset) delete store.db.slipEdits[k]; else { const f = {}; for (const [x, v] of Object.entries(b.fields && typeof b.fields === 'object' ? b.fields : {})) if (/^[a-z0-9]{1,12}$/.test(x)) f[x] = String(v == null ? '' : v).slice(0, 600); store.db.slipEdits[k] = { fields: f, by: (req.agent && req.agent.name) || (admin ? 'Administrator' : ''), at: Date.now() }; } store.save(); return json(res, 200, { ok: true }); }
+    if (p === '/api/pofollow/slip/original' && m === 'POST') { // "Save to Excel": the corrected address facts go into the branch's row of the original file (only when this button is pressed)
+      const b = await readJson(req), k = String(b.key || ''); if (!keyOk(k)) return json(res, 403, notYours);
+      const o = dcdocs.findOrder(k); if (!o) return json(res, 404, { error: 'DC not found.' });
+      try { await itemidx.ensureLookup(o); } catch { /* the sheets are used as they are */ }
+      const d = itemidx.docFor(o, 'dc'), code = (d.head && d.head.cc) || o.branch || '', facts = {};
+      for (const f of ['ad', 'bn', 'rg', 'cy', 'bu', 'ct', 'ph']) if (b.facts && typeof b.facts[f] === 'string') facts[f] = b.facts[f];
+      try { return json(res, 200, await itemidx.saveBranchToFile(code, facts)); } catch (e) { return fail(e, 400); }
+    }
     if (p === '/api/pofollow/doc' && m === 'GET') { // Print bill / Print DC: the items + invoice no, date, address, contact of the bill sheet (doc=bill) or the DC sheet (doc=dc)
       const k = url.searchParams.get('key') || ''; if (!keyOk(k)) return json(res, 403, notYours); const o = dcdocs.findOrder(k), doc = url.searchParams.get('doc') === 'dc' ? 'dc' : 'bill'; let r = { items: [], head: {}, found: false };
-      if (o) { try { await itemidx.ensureLookup(o); } catch { /* the sheets are used as they are */ } r = itemidx.docFor(o, doc); if (!r.items.length) { let items = []; try { items = await dcfiles.itemsForOrderAsync(o); } catch { items = dcfiles.itemsForOrder(o); } r = { items, head: {}, found: false, fallback: true }; } }
+      if (o) { try { await itemidx.ensureLookup(o); } catch { /* the sheets are used as they are */ } r = itemidx.docFor(o, doc); if (!r.items.length) { let items = []; try { items = await dcfiles.itemsForOrderAsync(o); } catch { items = dcfiles.itemsForOrder(o); } r = { ...r, items, found: false, fallback: true }; } }       // keep the head: the branch code -> Address sheet lookup still fills the address when the DC has no item rows
       return json(res, 200, r); }
+    // Bulk print: paste any number of DC numbers -> everything needed to print their bills / DCs / address slips in one go.
+    // Body { dcs: "63831 63832, 63833" | [..], doc: 'bill' | 'dc' | 'slip', check: true (only say which numbers are found) }
+    if (p === '/api/pofollow/bulk' && m === 'POST') {
+      const b = await readJson(req), kind = ['bill', 'dc', 'slip'].includes(b.doc) ? b.doc : 'bill';
+      const toks = [...new Set((Array.isArray(b.dcs) ? b.dcs : String(b.dcs || '').split(/[\s,;|]+/)).map(x => String(x == null ? '' : x).trim()).filter(Boolean))].slice(0, 300);
+      const lz = v => orders.normId(v).replace(/^0+(?=\d)/, '');
+      const byNo = new Map(); for (const o of db.orders) if (o.dc) { const k = lz(o.dc); if (!byNo.has(k)) byNo.set(k, []); byNo.get(k).push(o); }
+      const list = [], missing = [], denied = []; const seen = new Set();
+      for (const t of toks) {
+        const all = byNo.get(lz(t)) || []; if (!all.length) { missing.push(t); continue; }
+        const mine = all.filter(o => admin || orderMine(o)); if (!mine.length) { denied.push(t); continue; }
+        for (const o of mine) { const key = dcdocs.keyOf(o); if (seen.has(key)) continue; seen.add(key); list.push({ t, o, key }); }
+      }
+      const found = list.map(x => ({ dc: String(x.o.dc), company: x.o.organization || x.o.company || '', po: x.o.po || '' }));
+      if (b.check) return json(res, 200, { found, missing, denied });
+      const out = new Array(list.length), queue = list.map((x, i) => i), fmts = {};
+      await Promise.all(Array.from({ length: Math.min(6, queue.length) }, async () => { for (let i; (i = queue.shift()) !== undefined;) {
+        const { o, key } = list[i]; let d = { items: [], head: {}, found: false };
+        try { try { await itemidx.ensureLookup(o); } catch { /* the sheets are used as they are */ }
+          d = itemidx.docFor(o, kind === 'bill' ? 'bill' : 'dc');
+          if (!d.items.length) { let items = []; try { items = await dcfiles.itemsForOrderAsync(o); } catch { items = dcfiles.itemsForOrder(o); } d = { ...d, items, found: false, fallback: true }; } } catch { /* an empty DC is listed as such */ }
+        const r = track.describe(o), e = (db.slipEdits || {})[key];
+        let qr = ''; if (kind === 'slip') { try { qr = await require('qrcode').toDataURL(String(o.dc), { margin: 0, width: 300 }); } catch { /* the slip is printed without the QR */ } }
+        let fid = ''; if (kind === 'slip') { try { const f = itemidx.slipFormatFor(o); if (f) { fid = f.id; fmts[f.id] = f.fmt; } } catch { /* built-in layout */ } }
+        out[i] = { key, dc: String(o.dc), qr, fid, doc: d, slip: e ? e.fields : null, r: { sheet: r.sheet, details: r.details, po: r.po, pr: r.pr, organization: r.organization, company: r.company, day: r.day } };
+      } }));
+      return json(res, 200, { docs: out, missing, denied, fmts });
+    }
     if (p === '/api/pofollow/items' && m === 'PUT') { const b = await readJson(req), k = String(b.key || ''); if (!keyOk(k)) return json(res, 403, notYours); try { const it = dcfiles.setItemStatus(String(b.recId || ''), String(b.itemId || ''), { status: b.status, got: b.got, note: b.note }); return json(res, 200, { item: it }); } catch (e) { return json(res, 400, { error: e.message }); } }
     // Edit one item of a DC (qty, name, unit, price, tax ...): written into the original Excel sheet, for the administrator and for team members of that company
     if (p === '/api/pofollow/items/edit' && m === 'PUT') {
@@ -1215,9 +1305,19 @@ async function publicPages(req, res, url) {
 }
 
 // ---------- server ----------
-http.createServer(async (req, res) => {
+http.createServer({ maxHeaderSize: 65536 }, async (req, res) => {
   try { const h = String(req.headers.host || ''); if (h) require('./lib/shortlinks').seen(`${String(req.headers['x-forwarded-proto'] || (req.socket.encrypted ? 'https' : 'http')).split(',')[0]}://${h}`); } catch {}
   const url = new URL(req.url, 'http://x');
+  // The phone app (WhatsApp Desk Mobile) runs on its own address (capacitor://localhost, http://localhost) and signs in with a token in the
+  // Authorization header (no cookies), so /api may be called from any origin. Without these headers the app shows "Cannot reach the server".
+  if (url.pathname.startsWith('/api/')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-API-Key, Range');
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Range, Accept-Ranges, X-DC-Missing, X-DC-Missing-List');
+    res.setHeader('Access-Control-Max-Age', '86400');
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+  }
   try {
     if (url.pathname === '/webhook') return await webhook(req, res, url);
     if (url.pathname === '/webhooks/woo' && req.method === 'POST') { // WooCommerce → desk: a new / changed order, signed with the webhook secret
@@ -1260,7 +1360,7 @@ http.createServer(async (req, res) => {
     onCall: x => wa.mode() === 'link' ? bot.onCall(x).catch(() => ({})) : ({}),
   });
   link.start();
-  sync.start(); retail.start(); qbo.start(); woo.start(); social.start(); wapost.start(); erp.start(); itemidx.start(); reports.start(); daily.start(); pofollow.start(); inbox.start();
+  sync.start(); retail.start(); qbo.start(); woo.start(); social.start(); wapost.start(); erp.start(); itemidx.start(); reports.start(); daily.start(); pofollow.start(); inbox.start(); require('./lib/automail').start();
   console.log(`\n  WhatsApp Desk running at http://localhost:${cfg.port}`);
   console.log(`  Mode: ${{ cloud: 'LIVE (WhatsApp Cloud API connected)', link: 'LINKED PHONE (WhatsApp Web style, see Settings)', demo: 'DEMO (no WhatsApp yet: use Settings → WhatsApp connection, or the Test Phone)' }[wa.mode()]}`);
   console.log(`  Webhook URL path: /webhook   Verify token: ${cfg.verifyToken}\n`);
