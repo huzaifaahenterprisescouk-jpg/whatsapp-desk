@@ -74,7 +74,7 @@ function auth(req, url) {
   if (sign(body) !== p[3] || +p[1] < Date.now()) return null;
   const a = bot.agentById(p[0]); return a && a.pwd && auth0.pwTag(a) === p[2] ? a : null;
 }
-const pub = a => ({ id: a.id, name: a.name, role: a.role, color: a.color, active: a.active, phone: a.phone || '', email: a.email || '', title: a.title || '', retailAccess: !retail.scopeOf(a) || retail.scopeOf(a).length > 0, retailRegions: retail.scopeOf(a) || [] });
+const pub = a => ({ id: a.id, name: a.name, role: a.role, color: a.color, active: a.active, phone: a.phone || '', email: a.email || '', title: a.title || '', retailAccess: !retail.scopeOf(a) || retail.scopeOf(a).length > 0, retailRegions: retail.scopeOf(a) || [], chequeAccess: (() => { try { const r = require('./lib/cheques').accessOf(a); return !!r.on; } catch { return false; } })() });
 const publicSettings = () => db.settings;
 // Order sheets are private to the team member who looks after that company (Organizations -> main person or backup). Admin sees everything.
 function orderGate(u) {
@@ -502,8 +502,26 @@ async function api(req, res, url) {
   if (p === '/api/me/automail' && m === 'GET') return json(res, 200, require('./lib/automail').selfView(me));
   if (p === '/api/me/automail' && m === 'PUT') return json(res, 200, require('./lib/automail').selfSet(me, await readJson(req)));
   { const am = /^\/api\/me\/automail\/pending\/([^/]+)\/(send|discard)$/.exec(p); if (am && m === 'POST') { const A = require('./lib/automail'); try { const b = await readJson(req); if (am[2] === 'send') await A.sendOwn(me, am[1], b.text); else A.discardOwn(me, am[1]); return json(res, 200, A.selfView(me)); } catch (e) { return json(res, 400, { error: e.message }); } } }
+  // Cheque details: the administrator sees everything; a team member only the companies / cheques the administrator switched on for him / her (see lib/cheques.js)
+  if (p === '/api/cheques' || p.startsWith('/api/cheques/')) {
+    const C = require('./lib/cheques'); let cm; if (!admin && !C.accessOf(me).on) return json(res, 403, { error: 'Cheque details are not switched on for you. Ask the administrator.' });
+    try {
+      if (p === '/api/cheques' && m === 'GET') return json(res, 200, C.list(me));
+      if (p === '/api/cheques/bulk' && m === 'POST') { const b = await readJson(req); return json(res, 200, C.bulk(b.ids, b.patch, me, !!b.del)); }
+      if (p === '/api/cheques/access' && m === 'PUT') { if (!need()) return; const r = C.setAccess(await readJson(req)); const d = `data: ${JSON.stringify({ type: 'access' })}\n\n`; for (const c of clients) c.write(d); return json(res, 200, r); }
+      if (p === '/api/cheques/settings' && m === 'PUT') { if (!need()) return; return json(res, 200, C.setSettings(await readJson(req))); }
+      if (p === '/api/cheques/scan' && m === 'POST') { if (!need()) return; const b = await readJson(req); return json(res, 200, await C.scanAll(!!b.force)); }
+      if ((cm = p.match(/^\/api\/cheques\/(\w+)\/retry$/)) && m === 'POST') { if (!need()) return; return json(res, 200, { found: await C.retry(cm[1]) }); }
+      if ((cm = p.match(/^\/api\/cheques\/(\w+)$/))) {
+        if (m === 'GET') return json(res, 200, C.get(cm[1], me));
+        if (m === 'PUT') return json(res, 200, C.update(cm[1], await readJson(req), me));
+        if (m === 'DELETE') { if (!need()) return; return json(res, 200, { removed: C.remove(cm[1]) }); }
+      }
+    } catch (e) { return json(res, 400, { error: e.message }); }
+  }
   if (p === '/api/automail' && m === 'GET') { if (!need()) return; return json(res, 200, require('./lib/automail').publicConfig()); }
   if (p === '/api/automail' && m === 'PUT') { if (!need()) return; return json(res, 200, require('./lib/automail').setConfig(await readJson(req))); }
+  if (p === '/api/automail/digest' && m === 'POST') { if (!need()) return; try { return json(res, 200, await require('./lib/automail').sendDigest(true)); } catch (e) { return json(res, 400, { error: e.message }); } }
   if (p === '/api/automail/test' && m === 'POST') { if (!need()) return; try { return json(res, 200, await require('./lib/automail').dryRun(await readJson(req))); } catch (e) { return json(res, 400, { error: e.message }); } }
   { const am = /^\/api\/automail\/(pending|jobs)\/([^/]+)\/(send|discard|close)$/.exec(p); if (am && m === 'POST') { if (!need()) return; const A = require('./lib/automail'); try { const b = await readJson(req); if (am[1] === 'pending' && am[3] === 'send') await A.sendItem(am[2], b.text); else if (am[1] === 'pending' && am[3] === 'discard') A.discardItem(am[2]); else if (am[1] === 'jobs' && am[3] === 'close') A.closeJob(am[2]); else return json(res, 404, { error: 'Not found' }); return json(res, 200, A.publicConfig()); } catch (e) { return json(res, 400, { error: e.message }); } } }
   if (p === '/api/ai/config' && m === 'GET') return json(res, 200, ai.publicConfig());
@@ -864,6 +882,8 @@ async function api(req, res, url) {
     }
     let fm; // Flow AI prompts for one product, or every product as a CSV
     if ((fm = sub.match(/^\/flow\/(\d+)$/)) && m === 'GET') { try { return json(res, 200, await social.flowFor(fm[1], url.searchParams.get('style') || '')); } catch (e) { return E(e); } }
+    if ((fm = sub.match(/^\/flow-ai\/(\d+)$/)) && m === 'POST') { try { const b = await readJson(req); return json(res, 200, await social.flowAI(fm[1], { style: String(b.style || ''), provider: ['anthropic', 'gemini', 'default'].includes(b.provider) ? b.provider : 'default', country: String(b.country || '').slice(0, 60), interest: String(b.interest || '').slice(0, 120), count: b.count })); } catch (e) { return E(e); } }
+    if (sub === '/ai-key' && m === 'PUT') { try { const b = await readJson(req); require('./lib/ai').setKey(b.provider, b.key); return json(res, 200, social.publicStatus()); } catch (e) { return E(e); } }
     if (sub === '/flow-all.csv' && m === 'GET') {
       const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"', rows = [['Product ID', 'Product', 'Prompt name', 'Aspect', 'Seconds', 'Best for', 'Flow AI prompt', 'Voice-over line', 'Caption'].map(q).join(',')];
       for (const { p, r } of social.flowAll(url.searchParams.get('style') || '')) for (const x of r.prompts) rows.push([p.id, p.name, x.title, x.aspect, x.seconds, x.where, x.prompt, r.voiceover, r.caption].map(q).join(','));
@@ -1026,10 +1046,11 @@ async function api(req, res, url) {
     }
     res.writeHead(200, { 'Content-Type': ext === 'pdf' ? 'application/pdf' : 'application/octet-stream', 'Content-Disposition': `attachment; filename="${String(f.name).replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'X-Content-Type-Options': 'nosniff', 'Content-Length': fs.statSync(f.path).size }); return fs.createReadStream(f.path).pipe(res);
   }
+  if (m === 'GET' && (mt = p.match(/^\/api\/mailbox\/(\w+)\/html\/([\w.\-]+)$/))) { const t = inbox.get(mt[1], me); if (!t) return json(res, 404, { error: 'Email not found (or it belongs to someone else)' }); return json(res, 200, { html: inbox.messageHtml(t, mt[2]) }); }   // the formatted body of ONE message
   if ((mt = p.match(/^\/api\/mailbox\/(\w+)(?:\/(reply|read|unread|star|resolve|reopen|assign|label|important|trash|delmsg|restore|spam|purge))?$/))) {
     const t = inbox.get(mt[1], me); if (!t && !mt[2] && m === 'GET') { const ar = inbox.archived(mt[1], me); if (ar) return json(res, 200, ar); }
     if (!t) return json(res, 404, { error: 'Email not found (or it belongs to someone else)' });
-    if (!mt[2] && m === 'GET') { try { await inbox.recoverHtml(t); } catch {} return json(res, 200, { thread: { ...t }, mails: inbox.messages(t) }); }
+    if (!mt[2] && m === 'GET') { const recovering = inbox.recoverHtmlBg(t); return json(res, 200, { thread: { ...t }, mails: inbox.messages(t, true), recovering }); }
     if (m === 'POST') {
       const b = await readJson(req, 40e6);
       try {

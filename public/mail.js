@@ -28,6 +28,35 @@ Object.assign(ICONS, {
 // ---------- theme & background ----------
 const ACCENTS = { teal: ['#0f766e', '#14b8a6'], blue: ['#1a73e8', '#4285f4'], indigo: ['#4f46e5', '#818cf8'], purple: ['#7c3aed', '#a78bfa'], rose: ['#e11d48', '#fb7185'], orange: ['#ea580c', '#fb923c'], green: ['#16803c', '#4ade80'], slate: ['#475569', '#94a3b8'] };
 const BGS = { none: ['None', ''], sunrise: ['Sunrise', 'linear-gradient(135deg,#f6d365,#fda085)', 0], ocean: ['Ocean', 'linear-gradient(135deg,#2193b0,#6dd5ed)', 1], forest: ['Forest', 'linear-gradient(135deg,#134e5e,#71b280)', 1], dusk: ['Dusk', 'linear-gradient(135deg,#355c7d,#6c5b7b,#c06c84)', 1], night: ['Night', 'linear-gradient(135deg,#0f2027,#203a43,#2c5364)', 1], lavender: ['Lavender', 'linear-gradient(135deg,#e0c3fc,#8ec5fc)', 0], mint: ['Mint', 'linear-gradient(135deg,#d4fc79,#96e6a1)', 0], peach: ['Peach', 'linear-gradient(135deg,#ffecd2,#fcb69f)', 0] };
+// ---------- wallpapers: picture themes like Gmail's, drawn here as scalable pictures (nothing to download or host) ----------
+const wRand = s => () => (s = (s * 16807) % 2147483647) / 2147483647;
+const wSvg = (inner, defs = '') => "url('data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice"><defs>${defs}</defs>${inner}</svg>`).replace(/'/g, '%27') + "') center/cover";   // single quotes: the value is also used inside style="..." attributes
+const wGrad = (id, stops, x2 = 0, y2 = 1) => `<linearGradient id="${id}" x1="0" y1="0" x2="${x2}" y2="${y2}">${stops.map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join('')}</linearGradient>`;
+const wGlow = (id, c) => `<radialGradient id="${id}"><stop offset="0" stop-color="${c}"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`;
+const wBlur = (id, n) => `<filter id="${id}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="${n}"/></filter>`;
+const wPeaks = (seed, y, amp, fill, n = 11) => { const r = wRand(seed); let d = 'M0 900 L0 ' + y; for (let i = 1; i <= n; i++) d += ` L${Math.round(i * 1600 / n - 70 + r() * 140)} ${Math.round(y - r() * amp)} L${Math.round((i + .5) * 1600 / n)} ${Math.round(y + r() * amp * .4)}`; return `<path d="${d} L1700 900 Z" fill="${fill}"/>`; };
+const wHills = (seed, y, amp, fill, n = 8) => { const r = wRand(seed), st = 1600 / n, p = Array.from({ length: n + 1 }, (_, i) => [i * st, y + (r() - .5) * amp * 2]); let d = `M0 900 L0 ${Math.round(p[0][1])}`; for (let i = 1; i <= n; i++) d += ` C${Math.round(p[i - 1][0] + st / 2)} ${Math.round(p[i - 1][1])} ${Math.round(p[i][0] - st / 2)} ${Math.round(p[i][1])} ${Math.round(p[i][0])} ${Math.round(p[i][1])}`; return `<path d="${d} L1600 900 Z" fill="${fill}"/>`; };
+const wStars = (seed, n, maxY = 900, big = 1.8) => { const r = wRand(seed); return Array.from({ length: n }, () => `<circle cx="${Math.round(r() * 1600)}" cy="${Math.round(r() * maxY)}" r="${(.4 + r() * big).toFixed(1)}" fill="#fff" opacity="${(.3 + r() * .7).toFixed(2)}"/>`).join(''); };
+const wPines = (seed, y, h, fill, n) => { const r = wRand(seed); let d = `M0 ${y + 4}H1600V900H0Z`; for (let i = 0; i < n; i++) { const x = r() * 1660 - 30, hh = h * (.55 + r() * .75), w = hh * .27; d += `M${Math.round(x - w)} ${y + 4}L${Math.round(x)} ${Math.round(y - hh)}L${Math.round(x + w)} ${y + 4}Z`; } return `<path d="${d}" fill="${fill}"/>`; };
+const wCity = (seed, fill, hMin, hMax, lit) => { const r = wRand(seed); let x = -20, s = '', wn = ''; while (x < 1600) { const w = 60 + Math.round(r() * 70), h = hMin + Math.round(r() * (hMax - hMin)); s += `<rect x="${x}" y="${900 - h}" width="${w}" height="${h}" fill="${fill}"/>`; if (lit) for (let yy = 900 - h + 18; yy < 880; yy += 26) for (let xx = x + 8; xx < x + w - 10; xx += 16) if (r() < .2) wn += `<rect x="${xx}" y="${yy}" width="7" height="11" fill="#ffd27a" opacity="${(.5 + r() * .5).toFixed(2)}"/>`; x += w + 4 + Math.round(r() * 12); } return s + wn; };
+const wWave = (y, amp, len, ph, fill, op) => { let d = `M0 900 L0 ${y}`; for (let x = 0; x <= 1600; x += 40) d += ` L${x} ${Math.round(y + amp * Math.sin(x / len + ph))}`; return `<path d="${d} L1600 900 Z" fill="${fill}" opacity="${op}"/>`; };
+const wBokeh = (seed, n, cols, rMin, rMax, op, blur) => { const r = wRand(seed); return `<g filter="url(#${blur})">${Array.from({ length: n }, () => `<circle cx="${Math.round(r() * 1600)}" cy="${Math.round(r() * 900)}" r="${Math.round(rMin + r() * (rMax - rMin))}" fill="${cols[Math.floor(r() * cols.length)]}" opacity="${(op * (.4 + r() * .6)).toFixed(2)}"/>`).join('')}</g>`; };
+const WALLS = {
+  wmountain: ['Mountains', () => wSvg(`<rect width="1600" height="900" fill="url(#s)"/><circle cx="1150" cy="470" r="190" fill="url(#g)"/><circle cx="1150" cy="470" r="62" fill="#fff4d6"/>${wStars(3, 60, 380)}${wPeaks(11, 560, 150, '#7a5c8e')}${wPeaks(23, 640, 170, '#4a3b6b')}${wPeaks(37, 730, 150, '#2a2450')}${wPeaks(51, 820, 110, '#15122e')}`, wGrad('s', [[0, '#1c1b4a'], [.55, '#b5628f'], [1, '#ffb88a']]) + wGlow('g', '#ffd9a0')), 1],
+  wbeach: ['Beach sunset', () => wSvg(`<rect width="1600" height="900" fill="url(#s)"/><circle cx="800" cy="520" r="210" fill="url(#g)"/><circle cx="800" cy="520" r="78" fill="#fff1c9"/><rect y="520" width="1600" height="380" fill="url(#w)"/>${[0, 1, 2, 3, 4, 5, 6].map(i => `<rect x="${650 + 10 * i - 4 * i * i}" y="${545 + i * 34}" width="${300 - 20 * i + 8 * i * i}" height="${5 + i}" rx="3" fill="#ffe2a8" opacity="${(.7 - i * .08).toFixed(2)}"/>`).join('')}<path d="M0 900 L0 850 Q400 800 800 852 T1600 832 L1600 900 Z" fill="#e6bd86"/><path d="M0 900 L0 880 Q500 850 1000 885 T1600 870 L1600 900 Z" fill="#f4d6a2"/>`, wGrad('s', [[0, '#2b1055'], [.5, '#d4508a'], [1, '#ffb36b']]) + wGrad('w', [[0, '#f1893f'], [.35, '#8a3f7a'], [1, '#2a1950']]) + wGlow('g', '#ffc86b')), 1],
+  wdesert: ['Desert dunes', () => wSvg(`<rect width="1600" height="900" fill="url(#s)"/><circle cx="1250" cy="300" r="150" fill="url(#g)"/><circle cx="1250" cy="300" r="46" fill="#fff6dc"/>${wHills(7, 560, 40, '#eeb06b', 5)}${wHills(19, 650, 50, '#d98a4f', 4)}${wHills(29, 740, 45, '#bd6a3f', 4)}${wHills(41, 830, 35, '#93482f', 3)}`, wGrad('s', [[0, '#f7c58a'], [1, '#fdeccf']]) + wGlow('g', '#fff3c9')), 0],
+  wforest: ['Pine forest', () => wSvg(`<rect width="1600" height="900" fill="url(#s)"/><circle cx="1100" cy="260" r="160" fill="url(#g)"/>${wPines(5, 600, 210, '#4f8a79', 60)}<rect y="470" width="1600" height="260" fill="url(#f)"/>${wPines(9, 700, 260, '#2e6458', 46)}<rect y="580" width="1600" height="250" fill="url(#f)"/>${wPines(13, 820, 330, '#17433e', 34)}${wPines(21, 905, 330, '#0b2a28', 22)}`, wGrad('s', [[0, '#134e5e'], [.6, '#6ea58f'], [1, '#d6e8c9']]) + wGlow('g', '#f7f3c8') + wGrad('f', [[0, '#cfe8da" stop-opacity="0'], [1, '#cfe8da" stop-opacity=".55']])), 1],
+  wcity: ['City lights', () => wSvg(`<rect width="1600" height="900" fill="url(#s)"/><circle cx="1240" cy="190" r="54" fill="#f4f0dc"/><circle cx="1240" cy="190" r="160" fill="url(#g)" opacity=".5"/>${wStars(4, 90, 420)}${wCity(8, '#1a2342', 240, 560, true)}${wCity(15, '#0e1429', 120, 360, true)}<rect y="840" width="1600" height="60" fill="#070a17"/>`, wGrad('s', [[0, '#0b1026'], [.65, '#2b2d63'], [1, '#c8628a']]) + wGlow('g', '#f4f0dc')), 1],
+  waurora: ['Aurora', () => wSvg(`<rect width="1600" height="900" fill="url(#s)"/>${wStars(6, 200, 600)}<g filter="url(#b)"><path d="M0 330 C300 150 520 420 820 250 S1300 120 1600 300 L1600 470 C1300 330 1100 560 800 430 S300 560 0 470Z" fill="url(#a1)" opacity=".85"/><path d="M0 430 C260 300 560 520 860 380 S1340 280 1600 400 L1600 520 C1350 460 1100 640 830 520 S280 640 0 540Z" fill="url(#a2)" opacity=".6"/></g>${wPeaks(31, 700, 170, '#9db3d9')}${wPeaks(43, 770, 140, '#4a5d8e')}${wPeaks(57, 840, 100, '#1b2447')}`, wGrad('s', [[0, '#050a1f'], [1, '#14284a']]) + wGrad('a1', [[0, '#2dffb2'], [1, '#2a7bff']]) + wGrad('a2', [[0, '#b36bff'], [1, '#2dffb2']]) + wBlur('b', 26)), 1],
+  wblossom: ['Blossom', () => wSvg(`<rect width="1600" height="900" fill="url(#s)"/>${wBokeh(12, 46, ['#ffffff', '#ffd6e5', '#ffb3cf', '#fff0f5'], 18, 90, .55, 'b')}${wHills(3, 700, 40, '#f4a9c2', 5)}${wHills(8, 780, 36, '#e98aaa', 4)}${wHills(14, 850, 28, '#d56d92', 3)}`, wGrad('s', [[0, '#ffe3ef'], [.6, '#ffc2d8'], [1, '#ffa9c6']]) + wBlur('b', 9)), 0],
+  wspace: ['Space', () => wSvg(`<rect width="1600" height="900" fill="url(#s)"/>${wBokeh(21, 9, ['#7a3cff', '#ff4fa3', '#2f7bff'], 120, 260, .22, 'b')}${wStars(2, 260, 900, 1.6)}<g transform="translate(1180 560)"><circle r="130" fill="url(#p)"/><ellipse rx="230" ry="46" transform="rotate(-18)" fill="none" stroke="#e8d7ff" stroke-width="9" opacity=".55"/></g>`, `<radialGradient id="s" cx=".35" cy=".3" r="1"><stop offset="0" stop-color="#2b1a5e"/><stop offset=".6" stop-color="#0c0a26"/><stop offset="1" stop-color="#03030c"/></radialGradient>` + `<radialGradient id="p" cx=".35" cy=".3" r=".9"><stop offset="0" stop-color="#ffc9a1"/><stop offset=".6" stop-color="#c25a9a"/><stop offset="1" stop-color="#3a1a5e"/></radialGradient>` + wBlur('b', 40)), 1],
+  wwaves: ['Waves', () => wSvg(`<rect width="1600" height="900" fill="url(#s)"/>${wWave(430, 40, 110, 0, '#ffffff', .18)}${wWave(520, 46, 95, 1.7, '#ffffff', .2)}${wWave(610, 50, 130, 3.1, '#bfe9ff', .28)}${wWave(700, 44, 100, 4.4, '#7cc7f4', .45)}${wWave(790, 36, 120, 5.6, '#2a86c9', .8)}`, wGrad('s', [[0, '#1fa2ff'], [.5, '#12d8fa'], [1, '#a6ffcb']])), 0],
+  wlake: ['Lake', () => { const m = wPeaks(17, 470, 190, '#5b4a7e', 9) + wPeaks(26, 500, 120, '#33295a', 10); return wSvg(`<rect width="1600" height="900" fill="url(#s)"/><circle cx="520" cy="360" r="170" fill="url(#g)"/><circle cx="520" cy="360" r="46" fill="#fff0d0"/>${m}<rect y="470" width="1600" height="430" fill="url(#l)"/><g transform="translate(0 940) scale(1 -1)" clip-path="url(#c)" opacity=".32">${m}</g>${[0, 1, 2, 3, 4, 5].map(i => `<rect x="${200 + i * 210}" y="${520 + i * 55}" width="${260 - i * 14}" height="3" rx="2" fill="#fff" opacity=".18"/>`).join('')}`, wGrad('s', [[0, '#2a2a6e'], [.6, '#c46a8f'], [1, '#ffc79a']]) + wGrad('l', [[0, '#c9779a'], [1, '#1b1840']]) + wGlow('g', '#ffe1ae') + '<clipPath id="c"><rect y="470" width="1600" height="430"/></clipPath>'); }, 1],
+  wautumn: ['Autumn', () => wSvg(`<rect width="1600" height="900" fill="url(#s)"/><circle cx="360" cy="300" r="170" fill="url(#g)"/><circle cx="360" cy="300" r="52" fill="#fff6dc"/>${wHills(2, 560, 34, '#e6a04a', 5)}${wHills(6, 650, 44, '#d7742f', 5)}${wHills(10, 740, 40, '#b5482a', 4)}${wHills(14, 830, 32, '#7c2e22', 3)}${wBokeh(5, 26, ['#ffcf6b', '#ff9a3c', '#e8572a'], 8, 26, .8, 'b')}`, wGrad('s', [[0, '#f9a76c'], [1, '#fde7c2']]) + wGlow('g', '#fff3c9') + wBlur('b', 2)), 0],
+  wbokeh: ['Night lights', () => wSvg(`<rect width="1600" height="900" fill="url(#s)"/>${wBokeh(33, 34, ['#ff4fa3', '#41d6ff', '#ffc45a', '#9a6bff'], 30, 110, .7, 'b')}${wBokeh(44, 40, ['#ffffff', '#ffd9a0', '#9ae7ff'], 6, 20, .8, 'c')}`, wGrad('s', [[0, '#0b1026'], [1, '#2a1b4d']], 1, 1) + wBlur('b', 14) + wBlur('c', 2)), 1],
+};
+for (const [k, [l, f, d]] of Object.entries(WALLS)) BGS[k] = [l, f(), d];
+const WALL_KEYS = Object.keys(WALLS);
 const THEME_DEF = { mode: 'auto', accent: 'teal', bg: 'none', bgImg: '', light: false, density: 'comfortable' };
 const THEME = { ...THEME_DEF };
 // every team member has their own look: kept per user in this browser and on the server, never shown to anyone else
@@ -71,11 +100,14 @@ function openTheme() {
     bg.querySelector('.modal').innerHTML = `<h3>Appearance</h3>
     <div class="h3" style="font-size:13px">Mode</div><div class="seg" id="tmode">${[['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-v="${k}" class="${THEME.mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="h3" style="font-size:13px;margin-top:16px">Accent colour</div><div class="swatches" id="tacc">${Object.entries(ACCENTS).map(([k, [a, b]]) => `<button data-v="${k}" title="${k}" class="${THEME.accent === k ? 'on' : ''}" style="background:linear-gradient(135deg,${a},${b})">${THEME.accent === k ? ic('check') : ''}</button>`).join('')}</div>
-    <div class="h3" style="font-size:13px;margin-top:16px">Background <span class="hint" style="font-weight:500">(whole app — only you see it)</span></div><div class="bgs" id="tbg">${Object.entries(BGS).map(([k, [l, g]]) => `<button data-v="${k}" class="${THEME.bg === k ? 'on' : ''}" style="${g ? `background:${g}` : ''}"><span>${l}</span></button>`).join('')}<button data-v="custom" class="${THEME.bg === 'custom' ? 'on' : ''}" style="${THEME.bgImg ? `background:url(${THEME.bgImg}) center/cover` : ''}"><span>${THEME.bgImg ? 'My picture' : '+ Upload'}</span></button></div><input type="file" id="tfile" accept="image/*" hidden>
+    <div class="h3" style="font-size:13px;margin-top:16px">Background <span class="hint" style="font-weight:500">(whole app — only you see it)</span></div><div class="bgs" id="tbg">${Object.entries(BGS).filter(([k]) => !WALL_KEYS.includes(k)).map(([k, [l, g]]) => `<button data-v="${k}" class="${THEME.bg === k ? 'on' : ''}" style="${g ? `background:${g}` : ''}"><span>${l}</span></button>`).join('')}<button data-v="custom" class="${THEME.bg === 'custom' ? 'on' : ''}" style="${THEME.bgImg ? `background:url(${THEME.bgImg}) center/cover` : ''}"><span>${THEME.bgImg ? 'My picture' : '+ Upload'}</span></button></div><input type="file" id="tfile" accept="image/*" hidden>
+    <div class="h3" style="font-size:13px;margin-top:16px">Wallpapers <span class="hint" style="font-weight:500">(pictures, like Gmail's themes)</span></div><div class="bgs wall" id="twall">${WALL_KEYS.map(k => `<button data-v="${k}" title="${BGS[k][0]}" class="${THEME.bg === k ? 'on' : ''}" style="background:${BGS[k][1]}"><span>${BGS[k][0]}</span></button>`).join('')}</div>
     ${THEME.bg === 'custom' ? `<label class="hint" style="display:block;margin-top:8px"><input type="checkbox" id="tlt" ${THEME.light ? 'checked' : ''}> Dark picture — use light text and darken it a little</label>` : ''}
     <div class="h3" style="font-size:13px;margin-top:16px">Density</div><div class="seg" id="tden">${[['comfortable', 'Comfortable'], ['cozy', 'Spacious'], ['compact', 'Compact']].map(([k, l]) => `<button data-v="${k}" class="${THEME.density === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="acts" style="margin-top:20px"><button class="btn" id="treset">Reset</button><button class="btn primary" id="cx">Done</button></div>`;
+    bg.querySelector('.modal').style.maxWidth = '560px';
     const set = (k, v) => { THEME[k] = v; saveTheme(); applyTheme(); draw(bg); };
+    $('#twall', bg).onclick = e => { const b = e.target.closest('button'); b && set('bg', b.dataset.v); };
     $('#cx', bg).onclick = () => bg.remove();
     $('#treset', bg).onclick = () => { Object.assign(THEME, THEME_DEF); saveTheme(); applyTheme(); draw(bg); };
     $('#tmode', bg).onclick = e => { const b = e.target.closest('button'); b && set('mode', b.dataset.v); };
@@ -542,13 +574,33 @@ async function openMail(id) {
   gmLayer(); navFlush(); // an opened mail is one Back step (Alt+← returns to the list / label you came from)
   gmThread();
   try {
-    S.mail.mails = (await api('/mailbox/' + id)).mails; const ms = S.mail.mails;
+    const rr = await api('/mailbox/' + id); S.mail.mails = rr.mails; const ms = S.mail.mails; if (rr.recovering) mRecoverPoll(id, 0);
     ms.forEach((m, i) => { if (i === ms.length - 1 || (m.dir === 'in' && !m.seen)) S.mail.open.add(m.id); });
     // like Gmail: a reply you started and left is shown open under the conversation, ready to carry on
     const dr = (S.mail.drafts || []).find(x => x.threadId === id && x.replyMode); if (dr && S.mail.sel === id && !S.mail.reply) S.mail.reply = { mode: dr.replyMode, mid: dr.mid || '', draft: dr, auto: true };
   } catch (e) { toast(e.message, true); }
   gmThread(); gmRail();
   const gr = $('#gread'); if (gr && S.mail.sel === id && !kbTyping(document.activeElement)) gr.focus({ preventScroll: true }); // Tab now moves through this mail: buttons, then attachments
+}
+// The conversation arrives as readable text at once; the formatted (HTML) body of each OPEN message is fetched on its own and swapped in when it is here.
+function mHtmlFill() {
+  const id = S.mail.sel; if (!id) return;
+  for (const m of S.mail.mails || []) {
+    if (!S.mail.open.has(m.id) || !m.hasHtml || m.html || m.htmlBusy) continue;
+    m.htmlBusy = true;
+    api(`/mailbox/${id}/html/${m.id}`).then(r => { m.html = r.html || ''; if (!m.html) m.hasHtml = false; if (S.mail.sel !== id || !m.html) return; const b = $(`.mh[data-tg="${m.id}"] .mb`); if (b && S.mail.open.has(m.id)) b.innerHTML = mailFrame(m); }).catch(() => {}).finally(() => { m.htmlBusy = false; });
+  }
+}
+// the original HTML of some mails is being fetched again in the background: show it when it arrives, without disturbing a reply being written
+function mRecoverPoll(id, n) {
+  setTimeout(async () => {
+    if (S.mail.sel !== id || n > 14) return;
+    try {
+      const r = await api('/mailbox/' + id); if (S.mail.sel !== id) return;
+      if (r.mails.filter(m => m.hasHtml).length > (S.mail.mails || []).filter(m => m.hasHtml).length) { S.mail.mails = r.mails; if (!S.mail.reply) gmThread(); }
+      if (r.recovering) mRecoverPoll(id, n + 1);
+    } catch {}
+  }, 4000);
 }
 // HTML emails run inside a sandboxed frame: no access to the app, no network except pictures you allow.
 const URL_RE = /\b((?:https?:\/\/|www\.)[^\s<>"']*[^\s<>"'.,;:!?)\]}])/gi;
@@ -597,7 +649,7 @@ function replyClose() {
 const draftCache = d => { S.mail.drafts = [d, ...(S.mail.drafts || []).filter(x => x.id !== d.id)]; };
 const mailExtraRefresh = async () => { await loadExtra(); if (S.view === 'mail' && $('#grail')) { gmRail(); if (!S.mail.sel && S.mail.folder === 'drafts' && !S.mail.q) gmQueue(); } };
 function gmThread() {
-  const t = mthread(S.mail.sel); gmThread0(); if (!t || !t.archived || !$('#gmain')) return;
+  const t = mthread(S.mail.sel); gmThread0(); mHtmlFill(); if (!t || !t.archived || !$('#gmain')) return;
   $$('.gm-tools .ib', $('#gmain')).forEach(b => { if (!['mbk', 'mpr', 'mnw', 'mol'].includes(b.id)) b.remove(); }); if ($('#mst')) $('#mst').remove();
   const rb = $('#rbtns'); if (!rb) return;
   rb.innerHTML = `<button class="rb" id="mrestore">${ic('restore')} Restore to my mailbox (to reply or forward)</button><span class="hint" style="margin-left:10px">From the archive (older than ${S.mail.arch.days} days) — read-only until restored.</span>`;

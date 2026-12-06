@@ -1,6 +1,6 @@
 {
   "name": "whatsapp-desk",
-  "version": "1.2.24",
+  "version": "1.2.28",
   "description": "WhatsApp team inbox with organization routing, voice notes, and Excel order tracking",
   "main": "server.js",
   "scripts": {

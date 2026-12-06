@@ -188,10 +188,14 @@ const dcOrdSaved = () => { try { const v = JSON.parse(localStorage.getItem('dc_o
 const dcOrdSave = a => { try { localStorage.setItem('dc_order', JSON.stringify(a)); } catch {} };
 const dcWSaved = () => { try { const v = JSON.parse(localStorage.getItem('dc_widths') || 'null'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch { return {}; } };
 const dcWSave = m => { try { localStorage.setItem('dc_widths', JSON.stringify(m)); } catch {} };
+// A sheet column is known by its heading, ignoring capitals, spaces and punctuation: "BRANCH LOCATION/ ADDRESS" and "Branch Location / Address" are ONE column, and a DC of
+// another company's sheet that spells it differently still fills the same column (before, each spelling made its own column and the rows of the other spelling stayed blank).
+const dcNk = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, '');
+const dcSheetVal = (r, k) => { const want = dcNk(String(k).replace(/^d:/, '')); if (!want) return ''; for (const x of (r.sheet || r.details || [])) if (dcNk(x[0]) === want && String(x[1] == null ? '' : x[1]).trim()) return String(x[1]); return ''; };
 function dcColumns(rs) {
   const sheet = [], seen = new Set();
-  for (const k of S.findCols || []) if (k && !seen.has(k) && !DC_NO_RE.test(k.trim())) { seen.add(k); sheet.push(['d:' + k, k]); } // every column of the sheet, in sheet order
-  for (const r of rs) for (const [k] of (r.sheet || r.details || [])) if (k && !seen.has(k) && !DC_NO_RE.test(k.trim())) { seen.add(k); sheet.push(['d:' + k, k]); }
+  for (const k of S.findCols || []) if (k && !seen.has(dcNk(k)) && !DC_NO_RE.test(k.trim())) { seen.add(dcNk(k)); sheet.push(['d:' + k, k]); } // every column of the sheet, in sheet order
+  for (const r of rs) for (const [k] of (r.sheet || r.details || [])) if (k && !seen.has(dcNk(k)) && !DC_NO_RE.test(k.trim())) { seen.add(dcNk(k)); sheet.push(['d:' + k, k]); }
   const base = [...DC_BASE, ...sheet], saved = dcSaved(), on = new Set(saved || DC_BASE.map(c => c[0])), ord = dcOrdSaved() || [], byK = new Map(base.map(c => [c[0], c]));
   const all = [...ord.filter(k => byK.has(k)).map(k => byK.get(k)), ...base.filter(c => !ord.includes(c[0]))]; // your order first, new sheet columns after
   return { all, on, shown: all.filter(c => on.has(c[0])), widths: dcWSaved() };
@@ -222,7 +226,7 @@ function dcCellVal(r, k) {
     case 'parcelCount': return r.parcelCount || '';
     case 'company': return r.organization || r.company || ''; case 'customer': return r.customer || ''; case 'courier': return pcMany(r) ? [...new Set(r.parcels.map(p => p.courier).filter(Boolean))].join(' + ') || r.courier || '' : (r.courier || '');
     case 'date': return r.day || r.updated || ''; case 'billing': return r.billed ? 'Billed in ERP' : 'Non billed'; case 'status': return r.status || ''; case 'dispatch': return DC_DL[r.cls] || '';
-    default: { const e = (r.sheet || r.details || []).find(x => 'd:' + x[0] === k); return e ? String(e[1]) : ''; }
+    default: return dcSheetVal(r, k);
   }
 }
 // move a column: `key` takes the place of `toKey`
@@ -278,7 +282,7 @@ function drawFind() {
       : k === 'parcelCount' ? `<td class="c" style="text-align:center">${r.parcelCount ? '📦 ' + esc(r.parcelCount) : '—'}</td>`
       : k === 'company' ? `<td>${esc(r.organization || r.company || '—')}</td>` : k === 'customer' ? `<td>${esc(r.customer || '—')}</td>` : k === 'courier' ? `<td style="white-space:nowrap">${courierCell(r)}</td>`
       : k === 'date' ? `<td style="white-space:nowrap">${esc(r.day || r.updated || '—')}</td>` : k === 'dispatch' ? `<td>${clsPill}</td>` : k === 'billing' ? `<td>${billPill}</td>` : k === 'status' ? `<td>${cl ? pill(esc(r.status || cl[0]), cl[2]) : orderPill(r.status)}</td>`
-      : (() => { const v = ((r.sheet || r.details || []).find(d => 'd:' + d[0] === k) || [])[1] || ''; return /^https?:\/\/\S+$/i.test(v) ? `<td><a href="${esc(v)}" target="_blank" rel="noopener" style="color:var(--brand);font-weight:600">Open link</a></td>` : `<td>${esc(v || '—')}</td>`; })();
+      : (() => { const v = dcSheetVal(r, k); return /^https?:\/\/\S+$/i.test(v) ? `<td><a href="${esc(v)}" target="_blank" rel="noopener" style="color:var(--brand);font-weight:600">Open link</a></td>` : `<td>${esc(v || '—')}</td>`; })();
     const cap0 = r.edit && r.edit.can;
     return `<tr class="dc-row ${S.dcSel.has(dcKey(r)) ? 'picked' : ''}" data-r="${i}" style="cursor:pointer" title="Click to see the full details">
       <td style="width:34px;padding-right:0"><input type="checkbox" class="dc-sel" data-sel="${i}" ${S.dcSel.has(dcKey(r)) ? 'checked' : ''} ${cap0 ? '' : 'disabled'} title="${cap0 ? 'Select to edit several DCs at once' : esc((r.edit && r.edit.reason) || 'Cannot be edited')}"></td>

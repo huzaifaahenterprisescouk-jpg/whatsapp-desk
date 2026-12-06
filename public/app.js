@@ -53,6 +53,7 @@ const ORDER_STATUSES = ['Pending', 'Pending dispatch', 'Dispatched', 'Self colle
 const testPhoneOn = () => (S.settings || {}).showTestPhone !== '0';
 const groupAvatar = (cls = '') => `<div class="avatar grp ${cls}">${ic('team')}</div>`;
 const isAdmin = () => S.me && S.me.role === 'admin';
+const canCheques = () => isAdmin() || !!((S.agents || []).find(x => x.id === (S.me || {}).id) || S.me || {}).chequeAccess;
 const canRetail = () => isAdmin() || !!((S.agents || []).find(x => x.id === (S.me || {}).id) || S.me || {}).retailAccess;
 const sortConvs = () => S.convs.sort((a, b) => b.updatedAt - a.updatedAt);
 
@@ -158,11 +159,23 @@ async function boot() {
 }
 
 // ---------- live events ----------
+// the administrator changed who may open Cheque details (or retail): the menu of everybody updates without signing in again
+let _accBusy = false;
+async function accessChanged() {
+  if (_accBusy || !S.me) return; _accBusy = true;
+  try {
+    const had = canCheques(); await reload();
+    if (S.view === 'cheques' && !canCheques() && !isAdmin()) { S.view = 'inbox'; location.hash = 'inbox'; renderShell(); }
+    else if (had !== canCheques()) { const nv = $('.nav'); if (nv && typeof navButtons === 'function') { nv.innerHTML = navButtons(); } else renderShell(); if (typeof toast === 'function' && !isAdmin()) toast(canCheques() ? 'Cheque details is now open for you' : 'Cheque details was switched off for you'); }
+  } catch {} finally { _accBusy = false; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.me && !isAdmin()) accessChanged(); });
 function connectEvents() {
   if (S.es) S.es.close();
   S.es = new EventSource('/api/events?token=' + encodeURIComponent(S.token));
   S.es.onmessage = ev => {
     const e = JSON.parse(ev.data);
+    if (e.type === 'access') return accessChanged();
     if (e.type === 'wapost') return onWaPostEvent(e.status);
     if (e.type === 'mail') return mailEvent(e.thread, e.quiet);
     if (e.type === 'mailfail') { toast(`Could not send "${e.subject || 'your message'}": ${e.error}. It was saved in Drafts.`, true); if (typeof mailExtraRefresh === 'function' && S.view === 'mail') mailExtraRefresh(); return; }
@@ -200,9 +213,9 @@ function connectEvents() {
 function refreshAgentsLoad() { for (const a of S.agents) a.load = S.convs.filter(c => c.agentId === a.id && c.status === 'assigned').length; }
 
 // ---------- shell ----------
-const NAV = [['overview', 'home', 'Overview'], ['inbox', 'inbox', 'WhatsApp'], ['find', 'search', 'Company report'], ['dcs', 'doc', 'DC files'], ['itemsync', 'bolt', 'DC items sync'], ['mail', 'mail', 'Email'], ['orgs', 'org', 'Organizations'], ['links', 'link', 'WhatsApp links'], ['groups', 'team', 'Groups'], ['orders', 'box', 'Order tracking'], ['quotes', 'doc', 'Quotations'], ['scan', 'box', 'Scan backup'], ['pofollow', 'mail', 'PO follow-up'], ['store', 'cart', 'Store'], ['social', 'send', 'Social posting'], ['prodstats', 'chart', 'Product analytics'], ['retail', 'shop', 'Retail shops'], ['team', 'team', 'Team'], ['reports', 'mail', 'Reports'], ['daily', 'chart', 'Daily report'], ['integrations', 'bolt', 'Integrations'], ['settings', 'cog', 'Settings']];
+const NAV = [['overview', 'home', 'Overview'], ['inbox', 'inbox', 'WhatsApp'], ['find', 'search', 'Company report'], ['dcs', 'doc', 'DC files'], ['itemsync', 'bolt', 'DC items sync'], ['mail', 'mail', 'Email'], ['orgs', 'org', 'Organizations'], ['links', 'link', 'WhatsApp links'], ['groups', 'team', 'Groups'], ['orders', 'box', 'Order tracking'], ['quotes', 'doc', 'Quotations'], ['scan', 'box', 'Scan backup'], ['pofollow', 'mail', 'PO follow-up'], ['cheques', 'doc', 'Cheque details'], ['store', 'cart', 'Store'], ['social', 'send', 'Social posting'], ['prodstats', 'chart', 'Product analytics'], ['retail', 'shop', 'Retail shops'], ['team', 'team', 'Team'], ['reports', 'mail', 'Reports'], ['daily', 'chart', 'Daily report'], ['integrations', 'bolt', 'Integrations'], ['settings', 'cog', 'Settings']];
 // the sections this person is allowed to use (admin-only pages are not offered to team members)
-const navAllowed = () => NAV.filter(n => ((n[0] !== 'settings' && n[0] !== 'scan' && n[0] !== 'integrations' && n[0] !== 'itemsync' && n[0] !== 'reports' && n[0] !== 'daily' && n[0] !== 'orgs' && n[0] !== 'links' && n[0] !== 'groups' && n[0] !== 'social' && n[0] !== 'prodstats') || isAdmin()) && (n[0] !== 'retail' || canRetail()));
+const navAllowed = () => NAV.filter(n => ((n[0] !== 'settings' && n[0] !== 'scan' && n[0] !== 'integrations' && n[0] !== 'itemsync' && n[0] !== 'reports' && n[0] !== 'daily' && n[0] !== 'orgs' && n[0] !== 'links' && n[0] !== 'groups' && n[0] !== 'social' && n[0] !== 'prodstats') || isAdmin()) && (n[0] !== 'retail' || canRetail()) && (n[0] !== 'cheques' || canCheques()));
 // ...minus the ones this person chose to hide (their own choice only; hidden sections keep running in the background)
 const navShown = () => { const h = (S.me && S.me.hiddenNav) || []; return navAllowed().filter(n => n[0] === 'settings' || !h.includes(n[0])); };
 const navButtons = () => navShown().map(([k, i, l]) => `<button data-v="${k}" title="${l}" class="${S.view === k ? 'on' : ''}">${ic(i)}<span>${l}</span>${k === 'inbox' ? '<span class="count" id="ibadge" hidden></span>' : k === 'find' ? '<span class="count dcabadge" id="dcabadge" hidden></span>' : ''}</button>`).join('');
@@ -240,9 +253,9 @@ function renderShell() {
 }
 function updateBadges() { const b = $('#ibadge'); if (!b) return; const n = S.convs.filter(c => c.status === 'waiting' || (c.agentId === S.me.id && c.unread > 0)).length; b.hidden = !n; b.textContent = n; }
 function renderView() {
-  if ((S.view === 'scan' || S.view === 'orgs' || S.view === 'links' || S.view === 'groups' || S.view === 'integrations' || S.view === 'itemsync' || S.view === 'social' || S.view === 'prodstats' || S.view === 'daily') && !isAdmin()) { S.view = 'inbox'; location.hash = 'inbox'; $$('.nav button').forEach(x => x.classList.toggle('on', x.dataset.v === 'inbox')); }
+  if ((S.view === 'scan' || S.view === 'orgs' || S.view === 'links' || S.view === 'groups' || S.view === 'integrations' || S.view === 'itemsync' || S.view === 'social' || S.view === 'prodstats' || S.view === 'daily' || (S.view === 'cheques' && !canCheques())) && !isAdmin()) { S.view = 'inbox'; location.hash = 'inbox'; $$('.nav button').forEach(x => x.classList.toggle('on', x.dataset.v === 'inbox')); }
   if (S.view === 'retail' && !canRetail()) { S.view = 'inbox'; location.hash = 'inbox'; $$('.nav button').forEach(x => x.classList.toggle('on', x.dataset.v === 'inbox')); }
-  const v = { overview: viewOverview, inbox: viewInbox, find: viewFind, mail: viewMail, orgs: viewOrgs, links: viewLinks, groups: typeof viewGroups === 'function' ? viewGroups : viewOverview, scan: typeof viewScanLog === 'function' ? viewScanLog : viewOverview, orders: viewOrders, store: viewStore, social: typeof viewSocial === 'function' ? viewSocial : viewOverview, prodstats: typeof viewProdStats === 'function' ? viewProdStats : viewOverview, retail: viewRetail, team: viewTeam, reports: viewReports, daily: typeof viewDaily === 'function' ? viewDaily : viewOverview, pofollow: typeof viewPoFollow === 'function' ? viewPoFollow : viewOverview, quotes: typeof viewQuotes === 'function' ? viewQuotes : viewOverview, dcs: typeof viewDcs === 'function' ? viewDcs : viewOverview, integrations: viewIntegrations, itemsync: typeof viewItemSync === 'function' ? viewItemSync : viewOverview, settings: viewSettings }[S.view] || viewOverview;
+  const v = { overview: viewOverview, inbox: viewInbox, find: viewFind, mail: viewMail, orgs: viewOrgs, links: viewLinks, groups: typeof viewGroups === 'function' ? viewGroups : viewOverview, scan: typeof viewScanLog === 'function' ? viewScanLog : viewOverview, orders: viewOrders, store: viewStore, social: typeof viewSocial === 'function' ? viewSocial : viewOverview, prodstats: typeof viewProdStats === 'function' ? viewProdStats : viewOverview, retail: viewRetail, team: viewTeam, reports: viewReports, daily: typeof viewDaily === 'function' ? viewDaily : viewOverview, pofollow: typeof viewPoFollow === 'function' ? viewPoFollow : viewOverview, cheques: typeof viewCheques === 'function' ? viewCheques : viewOverview, quotes: typeof viewQuotes === 'function' ? viewQuotes : viewOverview, dcs: typeof viewDcs === 'function' ? viewDcs : viewOverview, integrations: viewIntegrations, itemsync: typeof viewItemSync === 'function' ? viewItemSync : viewOverview, settings: viewSettings }[S.view] || viewOverview;
   $('#main').innerHTML = ''; v(); navSoon();
 }
 const pageHead = (t, sub, actions = '') => `<div class="page-h"><div><h1>${t}</h1><p>${sub}</p></div><div class="row">${actions}</div></div>`;
@@ -458,7 +471,7 @@ function viewOrgs() {
     if (e.target.closest('[data-d]') && await gconfirm(`Remove ${o.name}?`)) { await api('/organizations/' + o.id, { method: 'DELETE' }); await reload(); viewOrgs(); }
   };
 }
-async function reload() { const d = await api('/bootstrap'); Object.assign(S, { ownOnly: !!d.ownOnly, retailRegionList: d.retailRegionList || S.retailRegionList || [], agents: d.agents, orgs: d.organizations, settings: d.settings, convs: d.conversations, orderCount: d.orderCount }); }
+async function reload() { const d = await api('/bootstrap'); if (d.me) S.me = { ...S.me, ...d.me }; Object.assign(S, { ownOnly: !!d.ownOnly, retailRegionList: d.retailRegionList || S.retailRegionList || [], agents: d.agents, orgs: d.organizations, settings: d.settings, convs: d.conversations, orderCount: d.orderCount }); }
 
 // ---------- orders ----------
 // The Order tracking page asks the server for the rows it shows (search, company and "added" filters are done there) and the small totals,
@@ -730,16 +743,19 @@ function viewTeam() {
           <div class="srow"><div class="lbl" title="Used to email this person a copy when a mail from one of their organizations is forwarded">Email</div><div class="sval"><span>${a.email ? esc(a.email) : 'Not saved'}</span><button class="btn sm" data-em="1">${a.email ? 'Change' : 'Add'}</button></div></div>
           <div class="srow"><div class="lbl">Sign-in</div><div class="sval"><span>${a.username ? '@' + esc(a.username) : '—'}</span><button class="btn sm" data-pin="1">${ad ? 'Name, username & password' : 'Change password'}</button></div></div>
           ${ad ? `<div class="srow"><div class="lbl" title="This person sees Retail shops, invoices and chats only for the regions you tick">Retail regions (sees only these)</div>${regionsHtml}</div>` : ''}
+          ${ad && a.role !== 'admin' ? `<div class="srow"><div class="lbl" title="Shows the Cheque details menu to this person">Cheque details</div><div class="sval"><label class="chk"><input type="checkbox" data-chq="on" ${a.chequeAccess ? 'checked' : ''}><span>Can open Cheque details</span></label><button class="btn sm" data-chqm="1">Companies &amp; edit…</button></div></div>` : ''}
           ${ad && !self ? `<div class="srow end"><button class="btn sm danger" data-del="1">Remove from team</button></div>` : ''}
         </div>` : ''}</div>`;
     }).join('')}</div><div class="card pad" id="shpanel" style="margin-top:18px"><div class="hint">Loading company sheets…</div></div>${ad ? '<div class="card pad" id="odpanel" style="margin-top:18px"><div class="hint">Loading orders…</div></div>' : ''}</div>`;
   if (ad) odMount('#odpanel', 'team');
   teamSheets();
   $('.team').onchange = async e => { const id = e.target.closest('.person').dataset.id;
+    if (e.target.dataset.chq !== undefined) { const on = e.target.checked; try { const cur = (await api('/cheques')).access; const m = (cur.members || []).find(x => x.id === id) || {}; await api('/cheques/access', { method: 'PUT', body: { agentId: id, on, all: on && !m.all && !(m.companies || []).length ? true : m.all } }); await reload(); viewTeam(); toast(on ? 'Cheque details is open for this person' : 'Cheque details switched off for this person'); } catch (err) { toast(err.message, true); e.target.checked = !on; } return; }
     if (e.target.dataset.rr !== undefined) { const codes = [...e.target.closest('.person').querySelectorAll('[data-rr]:checked')].map(x => x.dataset.rr); try { await api('/agents/' + id, { method: 'PATCH', body: { retailRegions: codes } }); await reload(); viewTeam(); toast(codes.length ? 'Retail regions saved' : 'Retail shops hidden for this person'); } catch (err) { toast(err.message, true); e.target.checked = !e.target.checked; } return; }
     try { await api('/agents/' + id, { method: 'PATCH', body: { active: e.target.checked } }); await reload(); viewTeam(); toast(e.target.checked ? 'On duty' : 'Off duty — chats will route to others'); } catch (err) { toast(err.message, true); } };
   $('.team').onclick = async e => {
     const id = e.target.closest('.person') && e.target.closest('.person').dataset.id, a = agent(id);
+    if (e.target.closest('[data-chqm]')) return chAccessModal(id);
     const tg = e.target.closest('[data-set]'); if (tg) { const card = tg.closest('.person'), on = card.classList.toggle('open'); tg.setAttribute('aria-expanded', on); S.teamOpen = S.teamOpen || new Set(); on ? S.teamOpen.add(id) : S.teamOpen.delete(id); return; }
     if (e.target.closest('[data-em]')) return modal(`<h3>Email for ${esc(a.name)}</h3><div class="field"><label>Email address</label><input type="email" id="em" value="${esc(a.email || '')}" placeholder="name@company.com"><div class="hint">When a mail from an organization ${esc(a.name.split(' ')[0])} handles is forwarded in Mail, a copy is emailed here.</div></div><div class="acts"><button class="btn" id="cx">Cancel</button><button class="btn primary" id="sv">Save</button></div>`, (bg, close) => { $('#cx', bg).onclick = close; $('#sv', bg).onclick = async () => { try { await api('/agents/' + id, { method: 'PATCH', body: { email: $('#em', bg).value } }); close(); await reload(); viewTeam(); toast('Email saved'); } catch (err) { toast(err.message, true); } }; });
     if (e.target.closest('[data-ph]')) return modal(`<h3>Phone for ${esc(a.name)}</h3><div class="field"><label>Phone / WhatsApp number with country code</label><input type="tel" id="ph" value="${esc(a.phone || '')}" placeholder="923001234567"><div class="hint">Customers and teammates use this to call or message ${esc(a.name.split(' ')[0])}.</div></div><div class="acts"><button class="btn" id="cx">Cancel</button><button class="btn primary" id="sv">Save</button></div>`, (bg, close) => { $('#cx', bg).onclick = close; $('#sv', bg).onclick = async () => { try { await api('/agents/' + id, { method: 'PATCH', body: { phone: $('#ph', bg).value } }); close(); await reload(); viewTeam(); toast('Phone saved'); } catch (err) { toast(err.message, true); } }; });

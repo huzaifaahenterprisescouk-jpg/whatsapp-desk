@@ -57,12 +57,12 @@ const dcgIsoDay = v => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
 function dcgCur(r, k) {
   if (k === 'courier') return r.courier || ''; if (k === 'cn') return r.cn || ''; if (k === 'receivedBy') return r.receivedBy || ''; if (k === 'parcelCount') return r.parcelCount || ''; if (k === 'notes') return r.notes || '';
   if (k === 'date') return dcgIsoDay(r.updated) ? r.updated : '';
-  const e = (r.sheet || r.details || []).find(x => 'd:' + x[0] === k); return e ? String(e[1]) : '';
+  return dcSheetVal(r, k);
 }
 function dcEditColsModal(rows) {
   if (!rows.length) return;
-  const n = rows.length, sheetCols = []; { const seen = new Set(); for (const h of S.findCols || []) if (h && !seen.has(h) && !DC_NO_RE.test(h.trim())) { seen.add(h); sheetCols.push(['d:' + h, h]); }
-    for (const r of rows) for (const [h] of (r.sheet || r.details || [])) if (h && !seen.has(h) && !DC_NO_RE.test(h.trim())) { seen.add(h); sheetCols.push(['d:' + h, h]); } }
+  const n = rows.length, sheetCols = []; { const seen = new Set(); for (const h of S.findCols || []) if (h && !seen.has(dcNk(h)) && !DC_NO_RE.test(h.trim())) { seen.add(dcNk(h)); sheetCols.push(['d:' + h, h]); }
+    for (const r of rows) for (const [h] of (r.sheet || r.details || [])) if (h && !seen.has(dcNk(h)) && !DC_NO_RE.test(h.trim())) { seen.add(dcNk(h)); sheetCols.push(['d:' + h, h]); } }
   const every = [...DCG_STD, ...sheetCols], nameOf = k => (every.find(c => c[0] === k) || [0, k])[1];
   const blank = k => rows.every(r => !String(dcgCur(r, k)).trim());
   const cols = [], val = rows.map(() => ({}));
