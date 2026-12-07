@@ -1,5 +1,9 @@
+// A stray error in any background job (sheet sync, WhatsApp library, mail, ...) must be logged, never stop the whole desk.
+process.on('uncaughtException', e => console.error('[uncaughtException]', e && e.stack || e));
+process.on('unhandledRejection', e => console.error('[unhandledRejection]', e && e.stack || e));
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto'), zlib = require('zlib');
 const cfg = require('./lib/config');
+const health = require('./lib/health');   // data/health.log: why / when the app stops
 const store = require('./lib/store');
 store.load();
 const auth0 = require('./lib/auth'); auth0.migrate(); // usernames + hashed passwords (old PINs become the password)
@@ -631,12 +635,14 @@ async function api(req, res, url) {
   if (p === '/api/orders/summary' && m === 'GET') { // per company: how many are dispatched / self / pending in the chosen days (small, so the Overview opens fast)
     // the days are the ones written in each sheet's DC date / order date column (not the moment the sheet was synced)
     const gate = orderGate(me), isDay = v => /^\d{4}-\d{2}-\d{2}$/.test(v || ''), from = isDay(url.searchParams.get('from')) ? url.searchParams.get('from') : '', to = isDay(url.searchParams.get('to')) ? url.searchParams.get('to') : '', ranged = !!(from || to), dfrom = isDay(url.searchParams.get('dfrom')) ? url.searchParams.get('dfrom') : '', dto = isDay(url.searchParams.get('dto')) ? url.searchParams.get('dto') : '', dranged = !!(dfrom || dto);
+    const itemQ = String(url.searchParams.get('item') || '').trim(), itemS = itemQ.length >= 2 ? dcfiles.itemSearch(itemQ) : null;   // "Search by item": the cards count only the DCs that contain it, like the list below
     const mkG = base => ({ key: base.key, orgId: base.key.startsWith('x:') ? '' : base.key, name: base.name, agentId: base.agentId, backupAgentId: base.backupAgentId, total: 0, c: { dispatched: 0, self: 0, pending: 0, other: 0, billed: 0, remaining: 0 }, x: { dc: {}, po: {} }, _po: {}, noDate: false });
     const G = new Map(), memo = new Map(), noDate = new Set(), srcById = new Map(sync.list().map(s => [s.id, s])); let undated = 0, undatedD = 0;
     for (const o of db.orders) {
       if (!gate(o)) continue;
       if (ranged) { const d = o.orderDay || ''; if (!d) { undated++; continue; } if ((from && d < from) || (to && d > to)) continue; }
       if (dranged) { const ds = orders.dispatchDaysOf(o); if (!ds.length) { undatedD++; continue; } if (!ds.some(d => (!dfrom || d >= dfrom) && (!dto || d <= dto))) continue; }   // Dispatch date column
+      if (itemS && !itemS.test(o)) continue;
       const base = groupOf(o, memo); let g = G.get(base.key); if (!g) G.set(base.key, g = mkG(base));
       g.total++; const cl = orders.classOf(o); g.c[cl]++; if (cl === 'dispatched' || cl === 'self') g.parcels = (g.parcels || 0) + (parseInt(o.parcelCount, 10) || 0);   // parcels that already left if (cl !== 'other') g.c[orders.billedOf(o) ? 'billed' : 'remaining']++;
       // DC count and DISTINCT PO count for every filter combination (dispatch group x ERP billing), so the Overview cards can follow the filters
@@ -987,14 +993,15 @@ async function api(req, res, url) {
   if (p === '/api/dc/items-export' && m === 'POST') {
     const b = await readJson(req, 4e6), gate = orderGate(me), itemWords = String(b.item || '').trim().slice(0, 120), items = (Array.isArray(b.items) ? b.items : []).slice(0, itemWords ? 1500 : 400), list = [];
     if (!items.length) return json(res, 400, { error: 'Select at least one DC.' });
-    for (const it of items) { const o = db.orders.find(x => x.src === it.src && String(x.row) === String(it.row) && orders.normId(x.orderId) === orders.normId(it.orderId) && gate(x)); if (o && !list.includes(o)) list.push(o); }
+    const notFound = [], hints = new Map();
+    for (const it of items) { const o = db.orders.find(x => x.src === it.src && String(x.row) === String(it.row) && orders.normId(x.orderId) === orders.normId(it.orderId) && gate(x)); if (!o) notFound.push({ dc: String(it.dc || ''), po: String(it.po || ''), label: String(it.dc || it.po || it.orderId || '?') }); else if (!list.includes(o)) { list.push(o); if (it.dc) hints.set(o, String(it.dc)); } }
     if (!list.length) return json(res, 404, { error: 'Those DCs were not found. Press Sync now and open the list again.' });
-    const data = await dcexport.build(list, { item: itemWords }), fmt = ['pdf', 'xlsx', 'json'].includes(b.format) ? b.format : 'xlsx';
+    const data = await dcexport.build(list, { item: itemWords, notFound, hints }), fmt = ['pdf', 'xlsx', 'json'].includes(b.format) ? b.format : 'xlsx';
     if (fmt === 'json') return json(res, 200, { ...data, business: db.settings.businessName || '' });
-    if (itemWords && !data.rows.length) return json(res, 404, { error: `No DC has an item matching "${itemWords}".` });
+    if (itemWords && !data.matched) return json(res, 404, { error: `No DC has an item matching "${itemWords}".` });
     const day = new Date().toISOString().slice(0, 10), biz = db.settings.businessName || 'WhatsApp Desk', slug = itemWords ? '-' + itemWords.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) : '', name = `dc-items${slug}-${day}.${fmt}`;
     const content = fmt === 'pdf' ? dcexport.toPdf(data, { title: itemWords ? `DC items - ${itemWords}` : 'DC items', subtitle: `${biz} - ${day} - ${data.dcs} DC${data.dcs === 1 ? '' : 's'}${itemWords ? ' - only items matching "' + itemWords + '"' : ''}`, footer: `${biz} - generated from WhatsApp Desk` }) : dcexport.toXlsx(data);
-    res.writeHead(200, { 'Content-Type': fmt === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="${name}"`, 'X-DC-Missing': String(data.missing.length), 'X-DC-Missing-List': encodeURIComponent(data.missing.slice(0, 20).join(', ')), 'Access-Control-Expose-Headers': 'X-DC-Missing, X-DC-Missing-List, Content-Disposition' });
+    res.writeHead(200, { 'Content-Type': fmt === 'pdf' ? 'application/pdf' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="${name}"`, 'X-DC-Missing': String(data.missing.length), 'X-DC-Requested': String(items.length), 'X-DC-Rows': String(data.rows.filter(x => !x.total).length), 'X-DC-Missing-List': encodeURIComponent(data.missing.slice(0, 20).join(', ')), 'Access-Control-Expose-Headers': 'X-DC-Missing, X-DC-Missing-List, X-DC-Requested, X-DC-Rows, Content-Disposition' });
     return res.end(content);
   }
 
@@ -1392,13 +1399,17 @@ http.createServer({ maxHeaderSize: 65536 }, async (req, res) => {
     res.writeHead(200, { ...head, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding', 'Content-Length': hit.buf.length }); res.end(hit.buf);
   } catch (e) { console.error(e); if (!res.headersSent) json(res, 500, { error: e.message }); else res.end(); }
 }).listen(cfg.port, () => {
+  health.start();
   try { require('./lib/scanhook').migrate(); require('./lib/scanhook').startFix(); } catch (e) { console.error('Scan backup migrate:', e.message); }
   link.setHandlers({
     onMessage: async x => { try { if (wa.mode() !== 'link') { link.note('IGNORED: the official WhatsApp API switch is ON, so the linked phone is paused. Settings → WhatsApp connection → choose “Without API”.'); return; } /* API switch is on: the linked phone is paused */ if (x.isGroup) bot.onGroupMessage(x); else if (x.fromMe) await bot.onPhoneSent(x); else { const L = link.settings(); await bot.onIncoming({ ...x, noBot: !L.autoBot, autoAssign: L.assignNew !== false }); link.note(`Delivered to the desk: chat +${x.phone}${L.autoBot ? ' (welcome menu sent)' : ' (welcome menu is OFF in settings)'}`); } } catch (e) { console.error('linked phone message failed:', e); link.note('ERROR while handling a message: ' + e.message); } },
     onCall: x => wa.mode() === 'link' ? bot.onCall(x).catch(() => ({})) : ({}),
   });
   link.start();
-  sync.start(); retail.start(); qbo.start(); woo.start(); social.start(); wapost.start(); erp.start(); itemidx.start(); reports.start(); daily.start(); pofollow.start(); inbox.start(); require('./lib/automail').start();
+  // The background jobs used to all start in the same second: every sheet, the DC index, the mailbox and the reports read and parse their big files together, and the memory of all of them
+  // was needed at once (the NAS can then stop the app for using too much). Now they start one after another, a few seconds apart.
+  [() => sync.start(), () => itemidx.start(), () => inbox.start(), () => require('./lib/automail').start(), () => retail.start(), () => erp.start(), () => reports.start(), () => daily.start(), () => pofollow.start(), () => woo.start(), () => qbo.start(), () => social.start(), () => wapost.start()]
+    .forEach((f, i) => setTimeout(() => { try { f(); } catch (e) { console.error('start failed:', e && e.message); } }, i * 6000));
   console.log(`\n  WhatsApp Desk running at http://localhost:${cfg.port}`);
   console.log(`  Mode: ${{ cloud: 'LIVE (WhatsApp Cloud API connected)', link: 'LINKED PHONE (WhatsApp Web style, see Settings)', demo: 'DEMO (no WhatsApp yet: use Settings → WhatsApp connection, or the Test Phone)' }[wa.mode()]}`);
   console.log(`  Webhook URL path: /webhook   Verify token: ${cfg.verifyToken}\n`);

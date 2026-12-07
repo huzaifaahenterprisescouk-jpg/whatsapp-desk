@@ -5,7 +5,7 @@ const OD_CLS = { dispatched: ['Dispatched', 'Sent out: dispatched, shipped, deli
 // the four boxes: [filter field, key, label, hint, colour]
 const OD_KPI = [['cls', 'pending', 'Pending dispatch', 'Not sent yet: pending, confirmed, processing, packed, on hold', 'var(--amber)'], ['cls', 'dispatched', 'Dispatched', 'Sent out: dispatched, shipped, delivered or already has a CN', 'var(--brand)'], ['cls', 'self', 'Self', 'Collected by the customer or delivered by your own people', '#2563eb'], ['cls', 'other', 'Cancelled', 'Cancelled, returned, rejected or refunded DCs', 'var(--red)'], ['bill', 'billed', 'Billed in ERP', 'Billed / invoiced in the ERP', '#16a34a'], ['bill', 'remaining', 'Non billed', 'Not billed in ERP yet', '#e11d48']];
 const OD_PERIODS = [['all', 'All time'], ['day', 'Today'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year']];
-let odSum = null, odHost = null, odMode = 'overview', odOnChange = null, odSeq = 0;
+let odItT = 0, odSum = null, odHost = null, odMode = 'overview', odOnChange = null, odSeq = 0;
 
 // the days (YYYY-MM-DD) the chosen period covers: day = today, week = last 7 days, month / year = this calendar month / year up to today
 // two date filters: Order date (the DC date / order date, w = 'o') and Dispatch date (the Dispatch date column, w = 'd')
@@ -35,7 +35,7 @@ function odClear() { Object.assign(OD, { agent: '', org: '', q: '', item: '', bi
 
 async function odLoad() {
   if (!odHost || !$(odHost)) return;   // no orders panel on this screen (DC files): nothing to load
-  const seq = ++odSeq, r = odRange(), rd = odRange('d'), qs = [r.from || r.to ? `from=${r.from}&to=${r.to}` : '', rd.from || rd.to ? `dfrom=${rd.from}&dto=${rd.to}` : ''].filter(Boolean).join('&');
+  const seq = ++odSeq, r = odRange(), rd = odRange('d'), qs = [r.from || r.to ? `from=${r.from}&to=${r.to}` : '', rd.from || rd.to ? `dfrom=${rd.from}&dto=${rd.to}` : '', odItemQ() ? 'item=' + encodeURIComponent(odItemQ()) : ''].filter(Boolean).join('&');
   try { const d = await api('/orders/summary' + (qs ? '?' + qs : '')); if (seq !== odSeq) return; odSum = d; } catch { odSum = odSum || { groups: [], undated: 0 }; }
   odDraw();
 }
@@ -146,7 +146,8 @@ function odDraw() {
   const changed = reload => { odDraw(); if (reload) odLoad(); if (odOnChange) odOnChange(); };
   const on = (id, fn) => { const e = $(id, el); if (e) e.onchange = fn; };
   const qi = $('#od_q', el); if (qi) qi.oninput = e => { OD.q = e.target.value; const pos = e.target.selectionStart; odDraw(); const n = $('#od_q', el); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } if (odOnChange) odOnChange(); };
-  const ii = $('#od_it', el); if (ii) ii.oninput = e => { OD.item = e.target.value; const pos = e.target.selectionStart; odDraw(); const n = $('#od_it', el); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } if (odOnChange) odOnChange(); };   // same behaviour as the main search box
+  const ii = $('#od_it', el); if (ii) ii.oninput = e => { OD.item = e.target.value; const pos = e.target.selectionStart; odDraw(); const n = $('#od_it', el); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } if (odOnChange) odOnChange();
+    clearTimeout(odItT); odItT = setTimeout(async () => { await odLoad(); const n = $('#od_it', el); if (n && OD.item) { const pos = n.selectionStart; n.focus(); try { n.setSelectionRange(pos, pos); } catch {} } }, 400); };   // the cards follow the item words too; same behaviour as the main search box
   on('#od_o', e => { OD.org = e.target.value; changed(); });
   // typed / picked From and To dates
   for (const w of ['o', 'd']) { const K = ODK[w], df = $('#' + K.df, el), dt = $('#' + K.dt, el); if (df && dt) { const apply = () => { let a = df.value, b = dt.value; if (!a && !b) return; if (a && b && b < a) [a, b] = [b, a]; Object.assign(OD, { [K.p]: 'custom', [K.f]: a, [K.t]: b }); OD[K.dp].open = false; changed(true); }; df.onchange = apply; dt.onchange = apply; } }

@@ -148,7 +148,7 @@ function dcpHtml(d) {
     thead{display:table-header-group}tr{page-break-inside:avoid}.bar{display:flex;gap:10px;align-items:center;margin-bottom:10px;padding:8px 10px;background:#eef6f4;border-radius:8px}.bar button{padding:6px 14px;font-weight:700;cursor:pointer}
     @media print{.bar{display:none}body{padding:0}}</style></head><body>
     <div class="bar"><span>Choose <b>Save as PDF</b> as the printer to get a PDF file.</span><button onclick="window.print()">Print / Save as PDF</button></div>
-    <h1>DC items${d.business ? ' · ' + esc(d.business) : ''}</h1><div class="sub">${new Date().toISOString().slice(0, 10)} · ${d.dcs} DC${d.dcs === 1 ? '' : 's'}${d.item ? ` · only items matching <b>${esc(d.item)}</b>` : ''}</div>
+    <h1>DC items${d.business ? ' · ' + esc(d.business) : ''}</h1><div class="sub">${new Date().toISOString().slice(0, 10)} · ${d.dcs} DC${d.dcs === 1 ? '' : 's'}${d.item ? ` · only items matching <b>${esc(d.item)}</b>` : ''}${d.item && d.matched < d.dcs ? ` · <b>${d.matched}</b> of ${d.dcs} DCs have this item` : ''}</div>
     ${d.missing.length ? `<div class="note">No items found for: ${esc(d.missing.slice(0, 20).join(', '))}${d.missing.length > 20 ? ' …' : ''}</div>` : ''}
     <table><colgroup>${[5.4, 21, 5, 6.5, 8, 5, 6.5, 8.5, 6.5, 7.4, 7.8, 6.5, 16, 5.5, 9, 9].map(w => `<col style="width:${w}%">`).join('')}</colgroup><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table><script>addEventListener('keydown',function(e){if(e.key==='Escape')window.close()});addEventListener('afterprint',function(){setTimeout(function(){window.close()},150)})</script></body></html>`;
 }
@@ -162,16 +162,17 @@ async function dcItemsRun(rows, f) {
   if (f === 'print') { w = (window.printHost ? printHost().w : window.open('', '_blank')); if (!w) return toast('Could not open the print preview', true); w.document.write('<p style="font:14px Arial;padding:24px">Preparing the items…</p>'); }
   toast('Preparing ' + rows.length + ' DC' + (rows.length === 1 ? '' : 's') + '…');
   try {
-    const r = await fetch('/api/dc/items-export', { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ format: f === 'print' ? 'json' : f, item: iq, items: rows.map(x => ({ src: x.src, row: x.row, orderId: x.orderId })) }) });
+    const r = await fetch('/api/dc/items-export', { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ format: f === 'print' ? 'json' : f, item: iq, items: rows.map(x => ({ src: x.src, row: x.row, orderId: x.orderId, dc: (typeof dcNoOf === 'function' && dcNoOf(x)) || x.dc || '', po: x.po || '' })) }) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.error || 'Could not prepare the items'); }
     let miss = [];
-    if (f === 'print') { const d = await r.json(); miss = d.missing || []; if (!d.rows.length) throw new Error(iq ? `No DC has an item matching "${iq}".` : 'No items found.'); w.document.open(); w.document.write(dcpHtml(d)); w.document.close(); setTimeout(() => { try { w.focus(); w.print(); } catch {} }, 500); }
+    if (f === 'print') { const d = await r.json(); miss = d.missing || []; window.__dcRows = d.rows.filter(x => !x.total).length; if (!d.rows.length || (iq && !d.matched)) throw new Error(iq ? `No DC has an item matching "${iq}".` : 'No items found.'); w.document.open(); w.document.write(dcpHtml(d)); w.document.close(); setTimeout(() => { try { w.focus(); w.print(); } catch {} }, 500); }
     else {
       const blob = await r.blob(), a = document.createElement('a'), cd = r.headers.get('Content-Disposition') || '', nm = (/filename="([^"]+)"/.exec(cd) || [])[1] || `dc-items.${f}`;
       miss = decodeURIComponent(r.headers.get('X-DC-Missing-List') || '').split(', ').filter(Boolean); if (+r.headers.get('X-DC-Missing') > miss.length) miss.push('…');
       a.href = URL.createObjectURL(blob); a.download = nm; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     }
-    if (miss.length) toast(`No items were found for: ${miss.slice(0, 8).join(', ')}. They are listed without items.`, true);
-    else toast(f === 'print' ? 'Opened for printing' : 'File downloaded');
+    const nRows = f === 'print' ? (window.__dcRows || 0) : +r.headers.get('X-DC-Rows'), summary = nRows ? ` · ${rows.length} DC${rows.length === 1 ? '' : 's'} selected, ${nRows} row${nRows === 1 ? '' : 's'} in the file (one row per item)` : '';
+    if (miss.length) toast(`${rows.length} DCs are in the file. No items were found for ${miss.length >= 20 ? 'many' : miss.length}: ${miss.slice(0, 8).join(', ')}${miss.length > 8 ? ' …' : ''}. They are listed with a note instead of items.${summary ? ' ' + summary.slice(3) : ''}`, true);
+    else toast((f === 'print' ? 'Opened for printing' : 'File downloaded') + summary);
   } catch (err) { if (w) { try { w.close(); } catch {} } toast(err.message, true); }
 }
