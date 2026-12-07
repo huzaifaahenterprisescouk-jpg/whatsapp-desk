@@ -329,7 +329,12 @@ async function soPlatforms(reuse) {
       <div class="field" style="margin-top:8px"><label>Do not repeat a product for (days)</label><input type="number" id="so-acd" min="1" max="90" value="${A.cooldown || 14}" style="width:90px"></div>
       <div class="row" style="gap:8px;margin-top:8px"><button class="btn" id="so-virnow">Make &amp; upload one now</button><span class="hint" id="so-virout"></span></div></div></div>
   <div style="margin-top:12px"><button class="btn primary" id="so-pls">Save</button></div>`;
-  $('#so-tmadd').onclick = () => { const h = $$('#so-times [data-tm]').map(i => i.value).filter(Boolean).sort().pop() || '09:00'; $('#so-times').insertAdjacentHTML('beforeend', soTimeRow({ time: String(Math.min(23, +h.slice(0, 2) + 2)).padStart(2, '0') + h.slice(2), n: 1 })); };
+  $('#so-tmadd').onclick = () => {      // next free time: 2 hours after the latest, then every free 30 minutes (never a duplicate - duplicates are dropped on save)
+    const used = new Set($$('#so-times [data-tm]').map(i => i.value).filter(Boolean)), mm = t => +t.slice(0, 2) * 60 + +t.slice(3, 5), fmt = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+    const last = [...used].sort().pop(); let m = last ? mm(last) + 120 : 540; if (m > 1439) m = 0;
+    for (let i = 0; i < 48 && used.has(fmt(m)); i++) m = (m + 30) % 1440;
+    $('#so-times').insertAdjacentHTML('beforeend', soTimeRow({ time: fmt(m), n: 1 }));
+  };
   $('#so-times').onclick = e => { const x = e.target.closest('[data-tx]'); if (x) x.closest('[data-tr]').remove(); };
   $('#so-aeng').onchange = e => { $('#so-veo').style.display = e.target.value === 'veo' ? 'block' : 'none'; };
   // Facebook / Instagram: where to post (the same choices as the manual post screen), shown as soon as one of them is ticked
