@@ -119,7 +119,17 @@ function galHead() {
   $('#gdel').onclick = () => galDelete(picked);
 }
 async function galCopy(picked) { const t = picked.map(m => (m.text || '').trim()).filter(Boolean).join('\n'); try { await navigator.clipboard.writeText(t); toast('Copied'); } catch { toast('Could not copy — your browser blocked it', true); } }
-function galDownload(picked) { if (window.DL && DL.active()) return DL.saveMany(picked.filter(m => m.media).map(m => ({ url: mUrl(m.media.id, 1), name: m.media.name || '' }))); picked.filter(m => m.media).forEach((m, i) => setTimeout(() => { const a = document.createElement('a'); a.href = mUrl(m.media.id, 1); a.download = m.media.name || ''; document.body.appendChild(a); a.click(); a.remove(); }, i * 350)); }
+// one picture -> plain download; several -> ONE zip (no "save as" window per file)
+async function galDownload(picked) {
+  const items = picked.filter(m => m.media); if (!items.length) return;
+  if (items.length === 1) { const a = document.createElement('a'); a.href = mUrl(items[0].media.id, 1); a.download = items[0].media.name || ''; document.body.appendChild(a); a.click(); a.remove(); return; }
+  toast(`Preparing ${items.length} files…`);
+  try {
+    const nm = (S.cur && (S.cur.name || S.cur.phone)) || 'WhatsApp'; const r = await fetch('/api/media-zip', { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: `${nm} photos`, items: items.map((m, i) => ({ id: m.media.id, name: `${String(i + 1).padStart(3, '0')}-${m.media.name || ''}` })) }) });
+    if (!r.ok) { let e = {}; try { e = await r.json(); } catch {} throw new Error(e.error || 'Download failed'); }
+    const blob = await r.blob(), a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${nm} photos.zip`.replace(/[\\/:*?"<>|]+/g, '_'); document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); toast(`Downloaded ${items.length} files as one zip`);
+  } catch (e) { toast(e.message || 'Download failed'); }
+}
 async function galDelete(picked) {
   const mine = picked.length, others = picked.some(m => m.dir !== 'out');
   if (others && !isAdmin()) return toast('Only an administrator can delete messages received from customers. You can delete the ones you sent.', true);
@@ -151,29 +161,63 @@ function galForward(picked) {
   });
 }
 
-// ---------- full-screen photo viewer ----------
-const LB = { list: [], i: 0, el: null, x0: 0 };
+// ---------- full-screen photo viewer (zoom · pan · rotate · thumbnails) ----------
+const LB = { list: [], i: 0, el: null, x0: 0, z: 1, rot: 0, tx: 0, ty: 0, drag: null, pin: null };
 function lbOpen(msgId) {
   LB.list = S.msgs.filter(m => isImg(m) && !m.error); LB.i = Math.max(0, LB.list.findIndex(m => m.id === msgId));
   if (!LB.list.length) return; lbClose();
   const el = LB.el = document.createElement('div'); el.className = 'lb';
-  el.innerHTML = `<div class="lb-top"><span class="lb-cnt"></span><span class="lb-nm"></span><a class="lb-b" id="lb-dl" title="Download">${ic('dl')}</a><button class="lb-b" id="lb-x" title="Close (Esc)">${ic('x')}</button></div>
-    <button class="lb-nav l" id="lb-p" title="Previous (←)">${ic('chevL')}</button><div class="lb-stage"><img class="lb-img" alt=""></div><button class="lb-nav r" id="lb-n" title="Next (→)">${ic('chevR')}</button><div class="lb-cap"></div>`;
+  el.innerHTML = `<div class="lb-top"><span class="lb-cnt"></span><span class="lb-nm"></span>
+      <button class="lb-b" id="lb-zo" title="Zoom out (−)">−</button><span class="lb-zv" id="lb-zv">100%</span><button class="lb-b" id="lb-zi" title="Zoom in (+)">+</button>
+      <button class="lb-b" id="lb-rot" title="Rotate (R)">⟳</button><button class="lb-b" id="lb-fit" title="Reset (0)">⤢</button>
+      <a class="lb-b" id="lb-dl" title="Download">${ic('dl')}</a><button class="lb-b" id="lb-x" title="Close (Esc)">${ic('x')}</button></div>
+    <button class="lb-nav l" id="lb-p" title="Previous (←)">${ic('chevL')}</button><div class="lb-stage"><img class="lb-img" alt="" draggable="false"></div><button class="lb-nav r" id="lb-n" title="Next (→)">${ic('chevR')}</button><div class="lb-cap"></div><div class="lb-strip"></div>`;
   document.body.appendChild(el); document.addEventListener('keydown', lbKey, true);
+  const st = $('.lb-stage', el), im = $('.lb-img', el);
   $('#lb-x', el).onclick = lbClose; $('#lb-p', el).onclick = () => lbGo(-1); $('#lb-n', el).onclick = () => lbGo(1);
-  el.addEventListener('mousedown', e => { if (e.target === el || e.target.classList.contains('lb-stage')) lbClose(); });
-  el.addEventListener('touchstart', e => { LB.x0 = e.touches[0].clientX; }, { passive: true });
-  el.addEventListener('touchend', e => { const d = e.changedTouches[0].clientX - LB.x0; if (Math.abs(d) > 50) lbGo(d < 0 ? 1 : -1); }, { passive: true });
+  $('#lb-zi', el).onclick = () => lbZoom(1.4); $('#lb-zo', el).onclick = () => lbZoom(1 / 1.4); $('#lb-fit', el).onclick = lbReset; $('#lb-rot', el).onclick = () => { LB.rot = (LB.rot + 90) % 360; lbApply(); };
+  el.addEventListener('mousedown', e => { if (e.target === el || (e.target === st && LB.z <= 1)) lbClose(); });
+  // wheel / trackpad zoom around the pointer
+  st.addEventListener('wheel', e => { e.preventDefault(); lbZoom(e.deltaY < 0 ? 1.18 : 1 / 1.18, e.clientX, e.clientY); }, { passive: false });
+  st.addEventListener('dblclick', e => { if (LB.z > 1.05) lbReset(); else lbZoom(2.5, e.clientX, e.clientY); });
+  // drag to pan when zoomed
+  st.addEventListener('pointerdown', e => { if (e.pointerType === 'touch' || LB.z <= 1) return; LB.drag = { x: e.clientX, y: e.clientY, tx: LB.tx, ty: LB.ty }; st.setPointerCapture(e.pointerId); st.classList.add('pan'); });
+  st.addEventListener('pointermove', e => { if (!LB.drag) return; LB.tx = LB.drag.tx + e.clientX - LB.drag.x; LB.ty = LB.drag.ty + e.clientY - LB.drag.y; lbApply(); });
+  const up = () => { LB.drag = null; st.classList.remove('pan'); }; st.addEventListener('pointerup', up); st.addEventListener('pointercancel', up);
+  // touch: swipe = next/prev, two fingers = pinch zoom, one finger when zoomed = pan
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  el.addEventListener('touchstart', e => { if (e.touches.length === 2) LB.pin = { d: dist(e.touches), z: LB.z }; else { LB.x0 = e.touches[0].clientX; LB.pin = null; if (LB.z > 1) LB.drag = { x: e.touches[0].clientX, y: e.touches[0].clientY, tx: LB.tx, ty: LB.ty }; } }, { passive: true });
+  el.addEventListener('touchmove', e => { if (e.touches.length === 2 && LB.pin) { e.preventDefault(); LB.z = Math.min(8, Math.max(1, LB.pin.z * dist(e.touches) / LB.pin.d)); if (LB.z === 1) { LB.tx = LB.ty = 0; } lbApply(); } else if (LB.drag && LB.z > 1 && e.touches.length === 1) { LB.tx = LB.drag.tx + e.touches[0].clientX - LB.drag.x; LB.ty = LB.drag.ty + e.touches[0].clientY - LB.drag.y; lbApply(); } }, { passive: false });
+  el.addEventListener('touchend', e => { const wasPan = LB.drag, wasPin = LB.pin; LB.drag = null; if (e.touches.length) return; LB.pin = null; if (wasPin || (wasPan && LB.z > 1)) return; const d = e.changedTouches[0].clientX - LB.x0; if (Math.abs(d) > 50) lbGo(d < 0 ? 1 : -1); }, { passive: true });
   lbShow();
 }
+function lbApply() {
+  const el = LB.el; if (!el) return; const im = $('.lb-img', el); if (LB.z <= 1) { LB.tx = LB.ty = 0; }
+  im.style.transform = `translate(${LB.tx}px,${LB.ty}px) rotate(${LB.rot}deg) scale(${LB.z})`; $('#lb-zv', el).textContent = Math.round(LB.z * 100) + '%'; el.classList.toggle('zoomed', LB.z > 1);
+}
+function lbZoom(f, cx, cy) {
+  const el = LB.el; if (!el) return; const nz = Math.min(8, Math.max(1, LB.z * f)); if (nz === LB.z) return;
+  if (cx != null) { const r = $('.lb-stage', el).getBoundingClientRect(), ox = cx - (r.left + r.width / 2), oy = cy - (r.top + r.height / 2), k = nz / LB.z; LB.tx = ox - (ox - LB.tx) * k; LB.ty = oy - (oy - LB.ty) * k; }
+  LB.z = nz; lbApply();
+}
+function lbReset() { LB.z = 1; LB.rot = 0; LB.tx = LB.ty = 0; lbApply(); }
 function lbShow() {
-  const el = LB.el; if (!el) return; const m = LB.list[LB.i], n = LB.list.length;
-  $('.lb-img', el).src = mUrl(m.media.id); $('.lb-cnt', el).textContent = `${LB.i + 1} / ${n}`;
+  const el = LB.el; if (!el) return; const m = LB.list[LB.i], n = LB.list.length; LB.z = 1; LB.rot = 0; LB.tx = LB.ty = 0;
+  const im = $('.lb-img', el); im.classList.remove('bad'); im.onerror = () => { im.classList.add('bad'); $('.lb-cap', el).textContent = 'This picture could not be loaded'; }; im.src = mUrl(m.media.id); lbApply();
+  $('.lb-cnt', el).textContent = `${LB.i + 1} / ${n}`;
   $('.lb-nm', el).textContent = `${m.dir === 'out' ? (m.agentName || 'You') : 'Customer'} · ${dayLabel(m.ts)} ${fmtTime(m.ts)}`;
   $('.lb-cap', el).textContent = m.text || ''; const dl = $('#lb-dl', el); dl.href = mUrl(m.media.id, 1); dl.setAttribute('download', m.media.name || '');
   $('#lb-p', el).hidden = LB.i === 0; $('#lb-n', el).hidden = LB.i === n - 1;
+  const strip = $('.lb-strip', el); strip.hidden = n < 2;
+  if (!strip.children.length) strip.innerHTML = LB.list.map((x, j) => `<img data-j="${j}" loading="lazy" src="${mUrl(x.media.id)}" alt="">`).join('');
+  [...strip.children].forEach((t, j) => t.classList.toggle('on', j === LB.i)); const on = strip.children[LB.i]; if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+  strip.onclick = e => { const t = e.target.closest('[data-j]'); if (t) { LB.i = +t.dataset.j; lbShow(); } };
   [LB.i - 1, LB.i + 1].forEach(j => { if (LB.list[j]) new Image().src = mUrl(LB.list[j].media.id); }); // load the neighbours so the next one is instant
 }
 function lbGo(d) { const j = LB.i + d; if (j < 0 || j >= LB.list.length) return; LB.i = j; lbShow(); }
-function lbKey(e) { if (!LB.el) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); lbClose(); } else if (e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); lbGo(-1); } else if (e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); lbGo(1); } }
+function lbKey(e) {
+  if (!LB.el) return; const k = e.key, stop = () => { e.preventDefault(); e.stopPropagation(); };
+  if (k === 'Escape') { stop(); LB.z > 1 ? lbReset() : lbClose(); } else if (k === 'ArrowLeft') { stop(); lbGo(-1); } else if (k === 'ArrowRight') { stop(); lbGo(1); }
+  else if (k === '+' || k === '=') { stop(); lbZoom(1.3); } else if (k === '-' || k === '_') { stop(); lbZoom(1 / 1.3); } else if (k === '0') { stop(); lbReset(); } else if (k === 'r' || k === 'R') { stop(); LB.rot = (LB.rot + 90) % 360; lbApply(); }
+}
 function lbClose() { if (LB.el) { LB.el.remove(); LB.el = null; } document.removeEventListener('keydown', lbKey, true); }

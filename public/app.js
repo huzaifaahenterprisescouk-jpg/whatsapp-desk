@@ -359,7 +359,7 @@ const closeChat = () => { S.chatLay = null; S.sel = null; if ($('#ib')) $('#ib')
 async function openConv(phone) {
   S.sel = phone; $('#ib') && $('#ib').classList.add('chat-open');
   if (!S.chatLay || !LAYERS.includes(S.chatLay)) S.chatLay = layerPush(closeChat);
-  try { const d = await api(`/conversations/${phone}/messages`); S.msgs = d.messages; S.selOrders = d.orders; S.sugg = d.suggestion && d.suggestion.since !== S.suggDismissed ? d.suggestion : null; S.aiOut = null; } catch (e) { toast(e.message, true); }
+  try { const d = await api(`/conversations/${phone}/messages`); S.msgs = d.messages.filter(m => !(m.dir !== 'out' && !m.media && /^\[(unsupported|reaction|system)( received)?\]$|^\[this message type is not supported here/.test(String(m.text || '').trim())));  S.selOrders = d.orders; S.sugg = d.suggestion && d.suggestion.since !== S.suggDismissed ? d.suggestion : null; S.aiOut = null; } catch (e) { toast(e.message, true); }
   const c = S.convs.find(c => c.phone === phone); if (c && c.unread) { c.unread = 0; api(`/conversations/${phone}/read`, { method: 'POST' }).catch(() => {}); updateBadges(); }
   renderList(); renderThread(); renderInfo();
 }

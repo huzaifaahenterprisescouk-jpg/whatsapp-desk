@@ -255,6 +255,21 @@ async function api(req, res, url) {
     res.writeHead(200, { ...h, 'Content-Length': total }); return fs.createReadStream(media.file(meta.id)).pipe(res);
   }
 
+  // many pictures / files of a chat in ONE zip (instead of one download window per file)
+  if (p === '/api/media-zip' && m === 'POST') {
+    const b = await readJson(req), want = (Array.isArray(b.items) ? b.items : []).slice(0, 300), entries = []; let total = 0;
+    for (const it of want) {
+      const meta = media.meta(String((it || {}).id || '')); if (!meta || !fs.existsSync(media.file(meta.id)) || !canSeeConv(me, db.conversations[meta.phone])) continue;
+      const sz = fs.statSync(media.file(meta.id)).size; if ((total += sz) > 600e6) return json(res, 413, { error: 'Too much to put in one zip (600 MB). Select fewer files.' });
+      const nm = String(it.name || meta.name || ('file.' + media.extOf(meta.mime))), ext = /\.[A-Za-z0-9]{1,6}$/.test(nm) ? '' : '.' + media.extOf(meta.mime, meta.name);
+      entries.push({ name: nm + ext, read: () => fs.readFileSync(media.file(meta.id)), date: meta.at ? new Date(meta.at) : undefined });
+    }
+    if (!entries.length) return json(res, 404, { error: 'Nothing to download' });
+    const zn = String(b.name || 'WhatsApp photos').replace(/[^\w .()\-]+/g, '_').slice(0, 80) || 'photos';
+    res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(zn)}.zip`, 'Cache-Control': 'no-store' });
+    return void require('./lib/minizip').writeZip(entries, res).catch(e => { console.error('zip:', e.message); try { res.destroy(); } catch {} });
+  }
+
   // WhatsApp voice calls (Cloud API Calling; the browser carries the audio)
   if (p === '/api/calls' && m === 'POST') {
     const b = await readJson(req), phone = cleanPhone(b.phone), cv = db.conversations[phone] || { phone };
@@ -1287,8 +1302,9 @@ async function webhook(req, res, url) {
       else if (['audio', 'image', 'video', 'document', 'sticker'].includes(msg.type)) {
         const x = msg[msg.type] || {}; text = x.caption || '';
         try { const d = await wa.downloadCloud(x.id); file = { buf: d.buf, mime: x.mime_type || d.mime, name: x.filename, voice: msg.type === 'audio' && !!x.voice }; }
-        catch (e) { text = (text ? text + '\n' : '') + `[${msg.type} received but could not be downloaded]`; }
+        catch (e) { console.error(`media ${x.id} (${msg.type}) not downloaded:`, e.message); text = (text ? text + '\n' : '') + `[${msg.type} received but could not be downloaded: ${String(e.message).replace(/\s+/g, ' ').slice(0, 90)}]`; }
       }
+      else if (msg.type === 'unsupported' || msg.type === 'reaction' || msg.type === 'system' || msg.type === 'request_welcome') continue;   // "unsupported" is the invisible header WhatsApp sends in front of a multi-photo album
       else text = `[${msg.type} received]`;
       try { await bot.onIncoming({ phone: msg.from, name: names[msg.from], text, replyId, waId: msg.id, media: file }); }
       catch (e) { console.error('Failed to process message:', e); }

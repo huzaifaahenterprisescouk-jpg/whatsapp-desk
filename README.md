@@ -1,5 +1,10 @@
 # WhatsApp Desk
 
+**v1234 - WhatsApp inbox: ZIP download, zoom viewer, fewer missing pictures**
+- Selecting several photos/files and pressing Download now gives **one ZIP** (no "Save as" window per file). One photo still downloads directly. Limit 600 MB / 300 files per zip; only chats you can see are included.
+- **Photo viewer**: zoom with the mouse wheel / + / - keys / buttons / double-click / pinch on a phone, drag to move when zoomed, rotate (R), reset (0), thumbnail strip along the bottom, Esc first resets the zoom, then closes.
+- **Missing pictures**: WhatsApp sends an invisible "album" header before multi-photo messages - it showed as "[unsupported received]" / "not supported here". These are now hidden. Failed downloads are retried (Cloud API 4x, linked number 3x) and the real reason is shown in the message. Video notes, live locations, contact cards and polls now show properly.
+
 **Order tracking -> Columns -> "DC items sync is the master list"** (per company sheet or old sheet): every DC found in DC items sync (for that company, or one chosen source, or `*` = every company of it) becomes an order with its DC no, PO no, P.R no, branch, address and date, even before the company sheet has a row for it ("from DC items" in the list). The sheet adds CN, courier, status and the rest by DC no; when the sheet gets the row, it replaces the DC-items copy. The page shows how many DCs were found, how many are in the sheet and how many are new. Uploaded sheets re-read themselves when DC items sync reads something new.
 
 **Order tracking: DC-only sheets, pick-the-column copy, old sheets, faster page**
@@ -36,6 +41,12 @@ Opening a conversation no longer waits for Gmail. Before, a mail whose original 
 
 ## Social posting: PKR price and all tags
 Every product post (all platforms, the editor, scheduled and the viral auto-posts) now carries a **💰 Price: PKR …** line right under the first line of the description (a price range for products with options; a shop in another currency is converted with the rate set in Store). Every trending hashtag and every keyword is **selected by default** for each platform you tick: the hashtags are added to the post text (tap one to remove it), and all keywords are sent as the platform's tags. Platform limits are respected where the platform enforces them: Instagram 30, Pinterest 20, YouTube 15 hashtags; WhatsApp posts use no hashtags.
+
+## v1233: WhatsApp Status / Channel / chats show the picture or video
+- **Why the Status had no picture:** only JPG/PNG pictures were attached; shops mostly serve WebP, so the picture was dropped and a text-only Status went out. WebP / GIF / AVIF pictures are now converted to JPEG (needs ffmpeg on the server, which the Docker image has).
+- **Automatic posts** send a **slideshow video** (9:16, 3 s a picture, made on the server with ffmpeg) of the product pictures with the full SEO text as the description. Untick it under Daily auto-posting → "WhatsApp Status / Channel: send a slideshow video" to send pictures one by one.
+- **Viral videos**: a generated video (Veo) is sent as the video itself with the SEO description; the slideshow engine sends the same slideshow. Chats / groups get the same video or picture.
+- If a picture or video cannot be attached, the history line now says why instead of silently sending text only.
 
 ## v1232: video limit
 - **Daily auto-posting**: the normal posts now go out at EVERY post time (the number of products of that time; 0 = no normal post). The viral video is made only at the post times ticked 🎬 (if none is ticked: the first times of the day) and never more than **Videos per day** (default 2). Before, switching the viral autopilot on replaced the normal posts.
