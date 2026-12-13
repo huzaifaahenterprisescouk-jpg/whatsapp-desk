@@ -3,7 +3,7 @@
 let ISY = null, isyPoll = 0;
 const isyWhen = t => t ? new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'never';
 const isyDocPill = d => d === 'dc' ? '<span class="pill">DC sheet</span>' : d === 'bill' ? '<span class="pill">Bill sheet</span>' : d === 'address' ? '<span class="pill green">Address sheet</span>' : '';
-const isyKind = { sheet: 'Sheet link', upload: 'Uploaded file', erp: 'ERP list', lookup: 'ERP lookup (per DC)' };
+const isyKind = { sheet: 'Sheet link', upload: 'Uploaded file', erp: 'ERP list', erpweb: 'ERP login (invoices + items, nothing to install)', lookup: 'ERP lookup (per DC)' };
 const goItemSync = () => { S.view = 'itemsync'; location.hash = 'itemsync'; $$('.nav button').forEach(x => x.classList.toggle('on', x.dataset.v === 'itemsync')); renderView(); };
 
 async function viewItemSync() {
@@ -21,7 +21,7 @@ async function viewItemSync() {
 }
 async function isyLoad() {
   try { ISY = await api('/itemsync'); } catch (e) { const b = $('#isy-body'); if (b) b.innerHTML = `<div class="card pad">${esc(e.message)}</div>`; return; }
-  isyDraw(); clearTimeout(isyPoll);
+  isyDraw(); isyMap(); clearTimeout(isyPoll);
   if (ISY.job && ISY.job.running && S.view === 'itemsync') isyPoll = setTimeout(isyLoad, 2500);
 }
 function isyDraw() {
@@ -35,6 +35,7 @@ function isyDraw() {
     <div class="hint" style="margin-top:8px">Found by: <b>DC no</b> ${C.via.dc.toLocaleString()} · <b>PO no</b> ${C.via.po.toLocaleString()} · <b>P.R no</b> ${C.via.pr.toLocaleString()}${C.via.erp ? ` · <b>ERP</b> ${C.via.erp.toLocaleString()}` : ''}.
     The numbers in your sheet match this many of your DCs: by DC no <b>${C.avail.dc.toLocaleString()}</b>, by PO no <b>${C.avail.po.toLocaleString()}</b>, by P.R no <b>${C.avail.pr.toLocaleString()}</b>. If one of them is much higher than the others, that is the column to trust.</div></div>` : ''}
 
+  <div id="isy-map"></div>
   <div class="card pad" style="margin-bottom:16px"><div class="h3">1 · Where are the items? <span class="hint" style="font-weight:500">(sources)</span></div>
     <div class="hint" style="margin-bottom:10px">Every tab of an Excel file is read. A row is recognised by its heading (<i>Item / Description / Name of items</i>, <i>Qty</i>, <i>Unit</i>, <i>Price</i>) and tied to its DC by the <i>DC no</i>, <i>PO no</i> or <i>P.R / Req no</i> written on the row, or in the <i>DC # / PO # / REQ #</i> lines above an invoice-style table. The sheet is read again every few minutes, so new DCs fill in by themselves.</div>
     ${!E.msSignedIn && E.sources.some(s => s.kind === 'sheet') ? `<div class="notice" style="margin:0 0 10px">OneDrive / SharePoint links usually need a Microsoft sign-in (Order tracking page → Microsoft sign-in). Or use <b>Upload a file</b> below: it works without any sign-in.</div>` : ''}
@@ -43,6 +44,7 @@ function isyDraw() {
         <div class="hint" style="margin-top:2px;word-break:break-all">${s.kind === 'upload' ? esc(s.uploadedName || 'no file yet') : esc((s.url || '—').replace(/\?.*$/, ''))}${s.kind === 'lookup' ? '' : ` · every ${s.minutes} min`} · ${s.kind === 'lookup' ? `${s.items.toLocaleString()} DCs fetched` : `${s.doc === 'address' ? `${(s.branches || 0).toLocaleString()} branches (branch code → address)` : `${s.items.toLocaleString()} item rows${s.dcs ? ` · ${s.dcs.toLocaleString()} DC nos` : ''}`}`} · last read ${isyWhen(s.lastSync)}</div></div>
         <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm" data-a="sync" ${s.kind !== 'lookup' && (s.kind === 'upload' ? !s.hasFile : !s.url) ? 'disabled' : ''}>${ic('play')} ${s.kind === 'lookup' ? 'Fetch for all DCs' : 'Read now'}</button>${s.kind === 'upload' ? `<label class="btn sm" style="cursor:pointer">${ic('up')} ${s.hasFile ? 'Replace file' : 'Upload file'}<input type="file" data-a="file" accept=".xlsx,.xlsm,.csv,.txt" hidden></label>` : ''}${s.kind === 'upload' && s.hasFile ? `<a class="btn sm" href="/api/itemsync/sources/${s.id}/download" download="${esc(s.uploadedName || 'sheet.xlsx')}">${ic('down')} Download file</a>` : ''}<button class="btn sm" data-a="edit">${ic('edit')} Edit</button><button class="btn sm" data-a="pause">${s.enabled ? 'Pause' : 'Resume'}</button><button class="btn sm danger" data-a="del">${ic('trash')}</button></div></div>
       ${s.lastError ? `<div class="notice" style="margin:8px 0 0;background:var(--red-soft);color:var(--red);word-break:break-word">${esc(s.lastError)}</div>` : ''}
+      ${!s.lastError && s.note ? `<div class="notice" style="margin:8px 0 0;word-break:break-word">${esc(s.note)}</div>` : ''}
       ${s.tabsInfo && s.tabsInfo.length ? `<details style="margin-top:8px"><summary class="hint" style="cursor:pointer">What was found in each tab (${s.tabsInfo.length})</summary><div class="tbl-wrap" style="margin-top:6px"><table class="tbl"><thead><tr><th>Tab</th><th>Used for</th><th>Rows</th><th>Items</th><th>Columns the desk used</th></tr></thead><tbody>${s.tabsInfo.map(t => `<tr><td><b>${esc(t.name)}</b></td><td>${t.use === 'branch' ? 'Branch list (address slip)' : t.use === 'slip' ? 'Address slip (layout copied)' : t.doc === 'dc' ? 'Print DC' : t.doc === 'bill' ? 'Print bill' : t.items ? 'both' : ''}</td><td>${(t.rows || 0).toLocaleString()}</td><td>${t.items ? `<b>${t.items.toLocaleString()}</b>` : t.branches ? `<b>${t.branches.toLocaleString()}</b> <span class="hint">branches</span>` : '—'}</td><td class="hint" style="white-space:normal">${esc(t.cols || '')}${(t.ren || []).length ? `<div style="color:var(--green,#16a34a)">↻ Heading renamed in the sheet, followed automatically: ${(t.ren || []).map(x => `${esc(x.from)} → <b>${esc(x.to)}</b>`).join(' · ')}</div>` : ''}${t.note ? `<div style="color:var(--amber)">${esc(t.note)}</div>` : ''}</td></tr>`).join('')}</tbody></table></div></details>` : ''}
       ${s.kind === 'lookup' && j.total ? `<div class="hint" style="margin-top:8px">${j.running ? `Fetching… ${j.done.toLocaleString()} of ${j.total.toLocaleString()} DCs · ${j.found.toLocaleString()} with items${j.errors ? ` · ${j.errors} failed` : ''} <button class="btn sm" data-a="stop">Stop</button>` : `Last run: ${j.done.toLocaleString()} DCs asked, ${j.found.toLocaleString()} with items${j.errors ? `, ${j.errors} failed` : ''}.`}</div>` : ''}</div>`).join('')
       : `<div class="empty" style="padding:22px"><div><div class="big">${ic('box')}</div><b>No source yet</b><div class="hint" style="margin-top:4px">Press <b>Add source</b> and give the link of your items sheet (or upload it). Your DCs get their items within a minute.</div></div></div>`}</div>
@@ -109,7 +111,7 @@ function isyEdit(src, preset) {
     const root = $('#ise', bg); $('.modal', bg).style.maxWidth = '720px';
     const read = () => { const g = id => { const el = $('#' + id, root); return el ? el.value : undefined; };
       Object.assign(st, { doc: g('ie-doc') ?? st.doc, name: g('ie-n') ?? st.name, kind: g('ie-k') ?? st.kind, url: g('ie-u') ?? st.url, minutes: g('ie-m') ?? st.minutes, company: g('ie-co') ?? st.company, tabs: g('ie-t') ?? st.tabs, format: g('ie-f') ?? st.format, method: g('ie-me') ?? st.method, body: g('ie-b') ?? st.body,
-        listPath: g('ie-lp') ?? st.listPath, itemsPath: g('ie-ip') ?? st.itemsPath, next: g('ie-nx') ?? st.next, auth: g('ie-a') ?? st.auth, user: g('ie-us') ?? st.user, authName: g('ie-an') ?? st.authName });
+        listPath: g('ie-lp') ?? st.listPath, itemsPath: g('ie-ip') ?? st.itemsPath, next: g('ie-nx') ?? st.next, auth: g('ie-a') ?? st.auth, user: g('ie-us') ?? st.user, authName: g('ie-an') ?? st.authName, sinceDays: g('ie-days') ?? st.sinceDays });
       { const v = g('ie-st'); if (v !== undefined) st.slipTabs = v; const d = g('ie-sd'); if (d !== undefined) st.slipTab = d;
         if ($('[data-sf]', root)) { st.slipFor = {}; $$('select[data-sf]', root).forEach(x => { if (x.value) st.slipFor[x.dataset.sf] = x.value; }); }
         $$('input[data-sa]', root).forEach(x => { const v = x.value.trim(); if (v) st.slipArea[x.dataset.sa] = v; else delete st.slipArea[x.dataset.sa]; });
@@ -121,8 +123,12 @@ function isyEdit(src, preset) {
       root.innerHTML = `<div class="grid g2" style="gap:0 14px"><div class="field"><label>Name</label><input type="text" id="ie-n" value="${esc(st.name)}" placeholder="e.g. Bills sheet"></div>
         <div class="field"><label>Type</label><select id="ie-k" ${isNew ? '' : 'disabled'}>${Object.entries(isyKind).map(([v, l]) => `<option value="${v}" ${v === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
         <div class="field"><label>What does this sheet hold? <span class="hint">(decides what Print DC / Print bill use it for)</span></label><select id="ie-doc"><option value="both" ${st.doc !== 'dc' && st.doc !== 'bill' && st.doc !== 'address' ? 'selected' : ''}>Both: DC and bill / invoice</option><option value="dc" ${st.doc === 'dc' ? 'selected' : ''}>DC sheet: delivery challans (no prices)</option><option value="bill" ${st.doc === 'bill' ? 'selected' : ''}>Invoice / bill sheet: with prices and tax</option><option value="address" ${st.doc === 'address' ? 'selected' : ''}>Address sheet: branch code → name, region, city, address (no items)</option></select></div>
-        <div class="hint" style="margin:-4px 0 12px">${{ sheet: 'An Excel / CSV file or Google Sheet that holds the items of your DCs: paste its share link (OneDrive, SharePoint, Google Sheets) or a file path. Every tab is read.', upload: 'Upload the Excel / CSV file once (works without any sign-in). Upload a new copy whenever you like; item status is kept.', erp: 'An address of your ERP that returns the item lines of all DCs as JSON or CSV. The desk reads it every few minutes.', lookup: 'An ERP address with {dc} (or {po}, {pr}) in it. The desk calls it for a DC when that DC is opened, or for all DCs with “Fetch for all DCs”.' }[k]}</div>
+        <div class="hint" style="margin:-4px 0 12px">${{ sheet: 'An Excel / CSV file or Google Sheet that holds the items of your DCs: paste its share link (OneDrive, SharePoint, Google Sheets) or a file path. Every tab is read.', upload: 'Upload the Excel / CSV file once (works without any sign-in). Upload a new copy whenever you like; item status is kept.', erpweb: 'Reads your ERP the way you do in the browser (sign-in + invoice list + Excel download). In Order tracking → company sheet → Columns choose this source as the master list.', erp: 'An address of your ERP that returns the item lines of all DCs as JSON or CSV. The desk reads it every few minutes.', lookup: 'An ERP address with {dc} (or {po}, {pr}) in it. The desk calls it for a DC when that DC is opened, or for all DCs with “Fetch for all DCs”.' }[k]}</div>
         ${k === 'sheet' ? `<div class="field"><label>Link or file path</label><textarea id="ie-u" rows="2" placeholder="https://1drv.ms/x/…  or  https://docs.google.com/spreadsheets/d/…">${esc(st.url)}</textarea></div>` : ''}
+        ${k === 'erpweb' ? `<div class="field"><label>ERP address <span class="hint">(the one you open in the browser)</span></label><input type="text" id="ie-u" value="${esc(st.url)}" placeholder="http://mrenterprises.synology.me:8000"></div>
+          <div class="grid g2" style="gap:0 14px">${F('ie-us', 'ERP user name', st.user, '', '(a normal ERP user that can see Invoices and Excel)')}<div class="field"><label>ERP password ${st.has.pass ? '<span class="hint">(saved — leave empty to keep)</span>' : ''}</label><input type="password" id="ie-pw" autocomplete="off"></div>
+            ${F('ie-days', 'How many days back', st.sinceDays, '180', '(empty = 180)')}</div>
+          <div class="hint" style="margin:-4px 0 12px">The desk signs in like you do and only reads: the Invoices list (DC / invoice no, PO, P.R / REQ, branch code, date, address, type, customer) and the ERP's Excel download (items, phone). Nothing is changed or installed in the ERP. The CN, courier, dispatch date and parcels still come from your order-tracking sheet.</div>` : ''}
         ${k === 'upload' ? `<div class="field"><label>File</label><input type="file" id="ie-file" accept=".xlsx,.xlsm,.csv,.txt"><div class="hint">${src && src.hasFile ? 'Current file: ' + esc(src.uploadedName) + '. Choose another to replace it.' : ''}</div></div>` : ''}
         ${web ? `<div class="field"><label>Address ${k === 'lookup' ? '<span class="hint">(must contain {dc}, {po} or {pr})</span>' : ''}</label><input type="text" id="ie-u" value="${esc(st.url)}" placeholder="${k === 'lookup' ? 'https://erp.example.com/api/dc/{dc}/items' : 'https://erp.example.com/api/dc-items'}"></div>
           <div class="grid g2" style="gap:0 14px"><div class="field"><label>Answer is</label><select id="ie-f"><option value="json" ${st.format !== 'csv' ? 'selected' : ''}>JSON</option><option value="csv" ${st.format === 'csv' ? 'selected' : ''}>CSV file</option></select></div>
@@ -148,7 +154,7 @@ function isyEdit(src, preset) {
       const fi = $('#ie-file', root); if (fi) fi.onchange = () => { file = fi.files[0] || null; };
       $('#ie-sv', root).onclick = async () => {
         read(); const b = $('#ie-sv', root); b.disabled = true;
-        const body = { doc: st.doc || 'both', name: st.name, kind: st.kind, url: st.url, minutes: st.minutes, company: st.company, tabs: st.tabs, cols: st.cols, format: st.format, method: st.method, body: st.body, listPath: st.listPath, itemsPath: st.itemsPath, next: st.next, auth: st.auth, user: st.user, authName: st.authName, slipTabs: st.slipTabs, slipTab: st.slipTab, slipFor: st.slipFor, slipMap: st.slipMap, slipArea: st.slipArea };
+        const body = { doc: st.doc || 'both', name: st.name, kind: st.kind, url: st.url, minutes: st.minutes, company: st.company, tabs: st.tabs, cols: st.cols, format: st.format, method: st.method, body: st.body, listPath: st.listPath, itemsPath: st.itemsPath, next: st.next, auth: st.auth, user: st.user, sinceDays: st.sinceDays, authName: st.authName, slipTabs: st.slipTabs, slipTab: st.slipTab, slipFor: st.slipFor, slipMap: st.slipMap, slipArea: st.slipArea };
         for (const [id, f] of [['ie-tk', 'token'], ['ie-pw', 'pass'], ['ie-av', 'authValue']]) { const el = $('#' + id, root); if (el && el.value) body[f] = el.value; }
         try {
           const r = await api(isNew ? '/itemsync/sources' : '/itemsync/sources/' + src.id, { method: isNew ? 'POST' : 'PUT', body }), id = isNew ? r.id : src.id;
@@ -281,4 +287,26 @@ function lhLayout(st, done) {
     $('#lydone', bg).onclick = () => { for (const k of ['bill', 'dc']) for (const [e, v] of Object.entries(lay[k])) { if (!(+v.dx || +v.dy || v.hide || (+v.s && +v.s !== 100))) delete lay[k][e]; } st.layout = lay; shut(); done && done(); };
     load();
   });
+}
+
+// ERP customers <-> desk companies: every customer of the ERP login source is tied to the desk company it belongs to (by name, or by your choice)
+async function isyMap() {
+  const box = $('#isy-map'); if (!box) return; let V;
+  try { V = await api('/erpmap'); } catch { box.innerHTML = ''; return; }
+  if (!V.sources.length) { box.innerHTML = ''; return; }
+  const how = { auto: ['green', 'matched by name'], manual: ['', 'chosen by you'], none: ['amber', 'ERP only - own company'], off: ['', 'not tracked'], ambiguous: ['red', 'several match - choose'] };
+  const opt = (v, t, sel) => `<option value="${esc(v)}"${sel ? ' selected' : ''}>${esc(t)}</option>`;
+  const noErp = V.companies.filter(c => !c.customers.length);
+  box.innerHTML = `<div class="card pad" style="margin-bottom:16px"><div class="h3">ERP customers ⇄ desk companies <span class="hint" style="font-weight:500">(which is which)</span></div>
+    <div class="hint" style="margin-bottom:10px">Every customer found in your ERP is tied to the desk company (order-tracking sheet) it belongs to. Names that match are tied <b>automatically</b>; pick another company in the list to change it. The invoices of a tied customer become that company's DCs in <b>Company report</b> (Pending dispatch until its order-tracking sheet has the CN, dispatch date and parcels). A customer with no desk company is shown as a company of its own, and moves to the sheet by itself once one matches.</div>
+    <label style="display:flex;gap:8px;align-items:center;margin:0 0 10px"><input type="checkbox" id="em-auto"${V.auto ? ' checked' : ''}> Match by name automatically</label>
+    ${V.customers.length ? `<div style="overflow:auto"><table class="tbl" style="width:100%"><thead><tr><th style="text-align:left">ERP customer</th><th>DCs</th><th style="text-align:left">Desk company</th><th style="text-align:left">Status</th></tr></thead><tbody>
+      ${V.customers.map(c => { const h = how[c.how] || how.none; return `<tr><td>${esc(c.name)}</td><td style="text-align:center">${c.dcs}</td>
+        <td><select data-em="${esc(c.name)}">${opt('', c.how === 'manual' ? '— Automatic (name match) —' : c.sheetName ? 'Automatic: ' + c.sheetName : '— Automatic (name match) —', !c.choice)}${V.companies.map(x => opt(x.id, x.name, c.choice === x.id)).join('')}${opt('-', "Don't track this customer", c.choice === '-')}</select></td>
+        <td><span class="pill ${h[0]}">${h[1]}</span>${c.how === 'ambiguous' ? `<div class="hint">${esc(c.options.join(' / '))}</div>` : ''}</td></tr>`; }).join('')}
+    </tbody></table></div>` : '<div class="hint">No ERP customers yet - read the ERP source below first.</div>'}
+    ${noErp.length ? `<div class="hint" style="margin-top:10px"><b>Desk companies with no ERP customer:</b> ${noErp.map(x => esc(x.name)).join(', ')}</div>` : ''}</div>`;
+  const send = async body => { try { await api('/erpmap', { method: 'PUT', body }); toast('Saved - the companies are updating'); isyMap(); } catch (e) { toast(e.message, true); } };
+  $('#em-auto', box).onchange = e => send({ auto: e.target.checked });
+  $$('select[data-em]', box).forEach(x => x.onchange = () => send({ byCustomer: { [x.dataset.em]: x.value } }));
 }

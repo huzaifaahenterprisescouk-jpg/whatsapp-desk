@@ -45,10 +45,10 @@ function soFromStore() {
 }
 async function soLoadList() { const n = ++SOReq; try { const r = await api(`/social/products?q=${encodeURIComponent(SOQ)}&filter=${SOF}&limit=${SOLim}`); if (n === SOReq) SOList = r; } catch { } }
 function soDraw() {
-  const tabs = [['compose', 'Write & post'], ['queue', 'Scheduled & history'], ['platforms', 'Platforms & automation'], ['connect', 'Connection']];
+  const tabs = [['compose', 'Write & post'], ['queue', 'Scheduled & history'], ['platforms', 'Platforms & automation'], ['trend', 'Trending videos'], ['anime', 'Anime series'], ['connect', 'Connection']];
   $('#so-body').innerHTML = `<div class="seg" style="margin-bottom:14px">${tabs.map(([k, l]) => `<button data-t="${k}" class="${SOT === k ? 'on' : ''}" ${k !== 'connect' && !SO.connected ? 'disabled' : ''}>${l}</button>`).join('')}</div><div id="so-pane"></div>`;
   $('#so-body .seg').onclick = e => { const b = e.target.closest('button'); if (!b || b.disabled) return; SOT = b.dataset.t; soDraw(); };
-  if (SOT === 'platforms') SOCfg = null; ({ compose: soCompose, queue: soQueue, platforms: () => soPlatforms(), connect: soConnect }[SOT])();
+  if (SOT === 'platforms') SOCfg = null; ({ compose: soCompose, queue: soQueue, platforms: () => soPlatforms(), trend: () => window.soTrend(), anime: () => window.soAnime(), connect: soConnect }[SOT])();
 }
 
 // ---------- connection ----------

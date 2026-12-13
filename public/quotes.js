@@ -113,26 +113,35 @@ const qtClone = o => JSON.parse(JSON.stringify(o));
 async function viewQuotes() {
   if (!$('#main .page')) $('#main').innerHTML = `<div class="page">${pageHead('Quotations', 'Loading…')}<div class="card pad"><div class="hint">Loading…</div></div></div>`;
   let d; try { d = await api('/quotes'); } catch (e) { if (S.view === 'quotes') $('#main').innerHTML = `<div class="page"><div class="notice">${esc(e.message)}</div></div>`; return; }
+  try { const e = await api('/erpquotes'); S.qtErp = e.hasPass ? e : null; } catch { S.qtErp = null; }   // the ERP quotations (Settings -> Integrations) are listed with the desk's own
   S.qt = d; if (S.view === 'quotes') qtRender();
 }
 function qtRender() {
-  const d = S.qt, q = (S.qtQ || '').toLowerCase(), rows = d.quotes.filter(r => (!S.qtC || r.companyId === S.qtC) && (!q || `${r.no} ${r.to} ${r.by} ${r.company}`.toLowerCase().includes(q)));
+  const iso = s => { const t = Date.parse(String(s || '').replace(/-/g, ' ')); return isNaN(t) ? String(s || '') : new Date(t - new Date(t).getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+  const erpRows = !S.qtC && S.qtErp ? (S.qtErp.quotes || []).map(x => ({ id: 'erp:' + x.id, erp: x, no: x.number, date: iso(x.date), to: x.party, company: '', total: x.total, sentCount: (x.sent || []).length, lastSent: (x.sent || []).slice(-1)[0] ? { via: 'email', to: x.sent.slice(-1)[0].to } : null, by: 'ERP · ' + (x.void ? 'VOID' : x.status || ''), currency: '' })) : [];
+  const d = S.qt, q = (S.qtQ || '').toLowerCase(), rows = [...d.quotes.filter(r => (!S.qtC || r.companyId === S.qtC)), ...erpRows].filter(r => !q || `${r.no} ${r.to} ${r.by} ${r.company}`.toLowerCase().includes(q)).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   $('#main').innerHTML = `<div class="page">${pageHead('Quotations', 'Make a quotation on your letterhead and send the PDF by email or WhatsApp. The date is added for you.',
-    `<button class="btn" id="qt-co">${ic('org')} ${isAdmin() ? 'Companies' : 'My companies'}</button>${isAdmin() ? `<button class="btn" id="qt-head">${ic('cog')} Letterhead</button>` : ''}<button class="btn" id="qt-bulk" title="Paste a list of items from Excel and make the quotation from it">${ic('list') || ''} Bulk add</button><button class="btn primary" id="qt-new">${ic('plus')} New quotation</button>`)}
+    `${S.qtErp ? `<button class="btn" id="qt-erp" title="Read the latest quotations from your ERP now">Refresh ERP</button>` : ''}<button class="btn" id="qt-co">${ic('org')} ${isAdmin() ? 'Companies' : 'My companies'}</button>${isAdmin() ? `<button class="btn" id="qt-head">${ic('cog')} Letterhead</button>` : ''}<button class="btn" id="qt-bulk" title="Paste a list of items from Excel and make the quotation from it">${ic('list') || ''} Bulk add</button><button class="btn primary" id="qt-new">${ic('plus')} New quotation</button>`)}
     <div class="row" style="gap:10px;margin:0 0 14px"><input type="search" id="qt-q" placeholder="Search by number or customer…" value="${esc(S.qtQ || '')}" style="max-width:340px">${(d.companies || []).length ? `<select id="qt-cf" style="max-width:220px"><option value="">All companies</option>${d.companies.map(c => `<option value="${c.id}" ${S.qtC === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>` : ''}<span class="hint">${d.quotes.length} quotation${d.quotes.length === 1 ? '' : 's'}</span></div>
     <div class="card">${rows.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>No.</th><th>Date</th><th>Company / quotation to</th><th style="text-align:right">Total</th><th>Sent</th><th>By</th><th style="width:1%"></th></tr></thead><tbody id="qt-body">
-      ${rows.map(r => `<tr data-id="${r.id}" style="cursor:pointer"><td><b>${esc(r.no)}</b></td><td>${esc(qtDate(r.date))}</td><td>${r.company ? `<b>${esc(r.company)}</b>` : esc(r.to) || '<span class="hint">—</span>'}</td><td style="text-align:right;white-space:nowrap"><b>${esc(r.currency ? r.currency + ' ' : '')}${qtMoney(r.total)}</b></td>
+      ${rows.map(r => `<tr data-id="${r.id}" style="cursor:pointer"><td><b>${esc(r.no)}</b>${r.erp ? ' <span class="pill" title="Made in your ERP">ERP</span>' : ''}</td><td>${esc(qtDate(r.date))}</td><td>${r.company ? `<b>${esc(r.company)}</b>` : esc(r.to) || '<span class="hint">—</span>'}</td><td style="text-align:right;white-space:nowrap"><b>${esc(r.currency ? r.currency + ' ' : '')}${qtMoney(r.total)}</b></td>
         <td>${r.sentCount ? `<span class="pill green" title="${esc(r.lastSent ? r.lastSent.via + ' → ' + r.lastSent.to : '')}">Sent${r.sentCount > 1 ? ' ×' + r.sentCount : ''}</span>` : '<span class="pill">Draft</span>'}</td><td class="hint">${esc(r.by)}</td>
-        <td style="white-space:nowrap"><button class="btn sm" data-a="send">${ic('send')} Send</button> <button class="btn sm" data-a="pdf">${ic('down')} PDF</button> <button class="btn sm" data-a="copy" title="Make a copy with today's date">Copy</button> <button class="btn sm" data-a="del" title="Delete">${ic('trash')}</button></td></tr>`).join('')}
+        <td style="white-space:nowrap"><button class="btn sm" data-a="send">${ic('send')} Send</button> <button class="btn sm" data-a="pdf">${ic('down')} PDF</button>${r.erp ? '' : ` <button class="btn sm" data-a="copy" title="Make a copy with today's date">Copy</button> <button class="btn sm" data-a="del" title="Delete">${ic('trash')}</button>`}</td></tr>`).join('')}
       </tbody></table></div>` : `<div class="empty" style="padding:44px 20px;text-align:center"><b style="font-size:15px">${d.quotes.length ? 'No quotation matches your search' : 'No quotations yet'}</b><div class="hint" style="margin:6px 0 16px">${d.quotes.length ? '' : 'Press “New quotation” — your letterhead, today\'s date and your default terms are already filled in.'}</div></div>`}</div></div>`;
   $('#qt-new').onclick = () => { if (isAdmin()) return qtEdit(null); const mine = d.companies || []; if (!mine.length) return toast('No company is assigned to you yet. Ask the administrator.', true); qtEdit(null, (mine.find(c => c.id === S.qtC) || mine[0]).id); };
   $('#qt-bulk').onclick = () => qtBulk(S.qtC);
-  if ($('#qt-head')) $('#qt-head').onclick = qtLetterhead; $('#qt-co').onclick = qtCompanies;
+  if ($('#qt-erp')) $('#qt-erp').onclick = async e => { e.target.disabled = true; try { const r = await api('/erpquotes/refresh', { method: 'POST', body: {} }); toast(r.count + ' ERP quotation(s) read'); } catch (er) { toast(er.message, true); } viewQuotes(); }; if ($('#qt-head')) $('#qt-head').onclick = qtLetterhead; $('#qt-co').onclick = qtCompanies;
   if ($('#qt-cf')) $('#qt-cf').onchange = e => { S.qtC = e.target.value; qtRender(); };
   $('#qt-q').oninput = e => { S.qtQ = e.target.value; const pos = e.target.selectionStart; qtRender(); const el = $('#qt-q'); el.focus(); try { el.setSelectionRange(pos, pos); } catch {} };
   const body = $('#qt-body');
   if (body) body.onclick = async e => {
     const tr = e.target.closest('tr[data-id]'); if (!tr) return; const id = tr.dataset.id, b = e.target.closest('button[data-a]');
+    if (id.startsWith('erp:')) {   // a quotation made in the ERP: its own PDF (ERP letterhead) is opened or e-mailed from here
+      const x = (S.qtErp.quotes || []).find(z => z.id === id.slice(4)); if (!x) return;
+      if (!b || b.dataset.a === 'pdf') return window.open(`/api/erpquotes/${x.id}.pdf?token=${encodeURIComponent(S.token)}&download=1`, '_blank');
+      if (b.dataset.a === 'send') return erlMail(x, () => viewQuotes());
+      return;
+    }
     if (!b) return qtEdit(id);
     try {
       if (b.dataset.a === 'send') return qtSend(await api('/quotes/' + id));
@@ -297,7 +306,7 @@ function qtSend(q) {
   modal(`<h3>Send quotation ${esc(q.no)}</h3><p class="hint" style="margin:-8px 0 14px">${esc(cur)}${qtMoney(t.total)} · ${esc(qtDate(q.date))}${q.toLines ? ' · ' + esc(q.toLines.split('\n').filter(Boolean).slice(0, 2).join(', ')) : ''}</p>
     <div class="qt-card"><div class="qt-ch">${ic('mail')} Email <span class="hint">the PDF is attached${d.mailReady === false ? '' : ' · your email signature is added'}</span></div>
       ${d.mailReady === false ? `<div class="notice" style="margin:0 0 10px;font-size:13px">Email is not set up yet. Open <b>Reports → Email settings</b> (or add a Gmail mailbox under Email) once, then you can send from here.</div>` : ''}
-      <div class="grid g2" style="gap:0 12px"><div class="field"><label>To</label><input type="text" id="sd-to" placeholder="name@company.com" value="${esc(co2.email)}" autocomplete="off"></div><div class="field"><label>Cc <span class="hint">(optional)</span></label><input type="text" id="sd-cc" autocomplete="off"></div></div>
+      <div class="grid g2" style="gap:0 12px"><div class="field"><label>To</label><div id="sd-tow"></div></div><div class="field"><label>Cc <span class="hint">(optional)</span></label><div id="sd-ccw"></div></div></div>
       <div class="field"><label>Subject</label><input type="text" id="sd-sub" value="${esc(`Quotation ${q.no} from ${co}`)}"></div>
       <div class="field"><label>Message</label><textarea id="sd-msg" rows="7">${esc(msg)}</textarea></div>
       <div class="acts"><button class="btn primary" id="sd-mail" ${d.mailReady === false ? 'disabled' : ''}>${ic('send')} Send email</button></div></div>
@@ -311,8 +320,12 @@ function qtSend(q) {
     ${(q.sent || []).length ? `<div class="hint" style="margin-top:12px"><b>Already sent:</b> ${(q.sent || []).slice(-4).reverse().map(s => `${esc(s.via)} → ${esc(s.to)} (${esc(new Date(s.at).toLocaleString('en-GB'))})`).join(' · ')}</div>` : ''}
     <div class="acts"><button class="btn" id="cx">Close</button></div>`, (bg, close) => {
     $('.modal', bg).style.maxWidth = '640px'; $('#cx', bg).onclick = close;
+    // To / Cc suggest the people you have mailed or who mailed you (same boxes as the mail composer)
+    const toL = String(co2.email || '').split(/[\s,;]+/).filter(Boolean), ccL = [], grpQ = {}, toB = chipField('to', toL, null, grpQ), ccB = chipField('cc', ccL, null, grpQ);
+    $('#sd-tow', bg).appendChild(toB); $('#sd-ccw', bg).appendChild(ccB);
+    if (!(S.mail && S.mail.threads && S.mail.threads.length)) api('/mailbox').then(d => { S.mail = S.mail || {}; S.mail.threads = d.threads; }).catch(() => {});   // the received mail is where most addresses are
     const act = async (btn, label, fn) => { const o = btn.innerHTML; btn.disabled = true; btn.textContent = 'Sending…'; try { await fn(); } catch (e) { toast(e.message, true); } finally { btn.disabled = false; btn.innerHTML = o; } };
-    $('#sd-mail', bg).onclick = e => act(e.currentTarget, 'email', async () => { await api(`/quotes/${q.id}/email`, { method: 'POST', body: { to: $('#sd-to', bg).value, cc: $('#sd-cc', bg).value, subject: $('#sd-sub', bg).value, message: $('#sd-msg', bg).value } }); toast('Email sent with the PDF'); close(); viewQuotes(); });
+    $('#sd-mail', bg).onclick = e => act(e.currentTarget, 'email', async () => { await api(`/quotes/${q.id}/email`, { method: 'POST', body: { to: (toB.flush(), toL.join(', ')), cc: (ccB.flush(), ccL.join(', ')), subject: $('#sd-sub', bg).value, message: $('#sd-msg', bg).value } }); toast('Email sent with the PDF'); close(); viewQuotes(); });
     $('#sd-wa', bg).onclick = e => act(e.currentTarget, 'WhatsApp', async () => { const r = await api(`/quotes/${q.id}/whatsapp`, { method: 'POST', body: { phone: $('#sd-ph', bg).value, caption: $('#sd-cap', bg).value } }); toast('Sent on WhatsApp to +' + r.phone); close(); viewQuotes(); });
     const sh = $('#sd-share', bg);
     if (sh) sh.onclick = async () => {

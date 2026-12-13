@@ -263,7 +263,7 @@
     });
   }
 
-  window.DL = { version: 9, run, saveMany, active, openSettings, settingsHtml, mode: getMode, supported: CAN_SAVE };
+  window.DL = { version: 10, inApp: IN_APP, run, saveMany, active, openSettings, settingsHtml, mode: getMode, supported: CAN_SAVE };
 
   // small styles for the settings window
   const st = document.createElement('style');

@@ -4,8 +4,10 @@ const when = t => t ? new Date(t).toLocaleString([], { day: 'numeric', month: 's
 const copyText = async (t, msg) => { try { await navigator.clipboard.writeText(t); toast(msg || 'Copied'); } catch { toast('Could not copy — select the text and copy it', true); } };
 
 async function viewIntegrations() {
-  $('#main').innerHTML = `<div class="page">${pageHead('Integrations', 'Connect your ERP (or any system that has orders). Its orders appear in Overview, Company report and Order tracking, and customers get their status on WhatsApp.', `<button class="btn primary" id="erp-add">${ic('plus')} Connect an ERP</button>`)}<div id="erp-body"><div class="hint">Loading…</div></div></div>`;
+  $('#main').innerHTML = `<div class="page">${pageHead('Integrations', 'Connect your ERP (or any system that has orders). Its orders appear in Overview, Company report and Order tracking, and customers get their status on WhatsApp.', `<button class="btn primary" id="erp-add">${ic('plus')} Connect an ERP</button>`)}<div id="el-body"></div><div id="ed-body"></div><div id="erp-body"><div class="hint">Loading…</div></div></div>`;
   $('#erp-add').onclick = () => erpEdit(null);
+  edLoad();
+  if (typeof elLoad === 'function') elLoad();
   await erpLoad();
 }
 async function erpLoad() {
@@ -172,4 +174,35 @@ function erpHook(h) {
       try { await api(h ? '/integrations/hooks/' + h.id : '/integrations/hooks', { method: h ? 'PUT' : 'POST', body: b }); close(); toast('Webhook saved'); erpLoad(); } catch (e) { toast(e.message, true); }
     };
   });
+}
+
+
+// ---- ERP invoice / DC link: shows the invoice and DC numbers of your own ERP next to every PO (read only) ----
+async function edLoad() {
+  const b = $('#ed-body'); if (!b) return;
+  let v; try { v = await api('/integrations/erpdocs'); } catch (e) { b.innerHTML = ''; return; }
+  const st = v.lastError ? `<span class="pill" style="background:var(--red-soft);color:var(--red)">Problem</span>` : !v.enabled ? '<span class="pill">Not connected</span>' : v.last ? '<span class="pill" style="background:var(--green-soft,#e3f5ea);color:var(--green,#16794c)">Connected</span>' : '<span class="pill">Waiting for the first read</span>';
+  b.innerHTML = `<div class="card pad" style="margin-bottom:16px">
+    <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px"><div class="h3" style="margin:0">ERP invoice / DC link ${st}</div>
+      <div class="row" style="gap:6px"><button class="btn sm" id="ed-sync" ${v.url && v.hasToken ? '' : 'disabled'}>${ic('play')} Read now</button><button class="btn sm primary" id="ed-edit">${ic('edit')} ${v.url ? 'Edit' : 'Connect'}</button></div></div>
+    <div class="hint" style="margin:6px 0 0">Reads the invoice and DC numbers from your own ERP and shows them in <b>Company report</b> and <b>Order tracking</b> (columns <b>ERP invoice</b> and <b>ERP DC</b>), in search and in reports. Matched by PO no (or P.R no). Read-only: nothing is changed in the ERP.</div>
+    ${v.url ? `<div class="hint" style="margin-top:8px;word-break:break-all">${esc(v.url)} · last read: ${v.last ? esc(when(v.last)) : 'never'}${v.last ? ` · ${v.lastCount.toLocaleString()} invoices / DCs read · ${v.matched.toLocaleString()} orders matched` : ''}</div>` : ''}
+    ${v.lastError ? `<div class="notice" style="margin:8px 0 0;background:var(--red-soft);color:var(--red);word-break:break-word">${esc(v.lastError)}</div>` : ''}</div>`;
+  const sync = $('#ed-sync', b); if (sync) sync.onclick = async () => { sync.disabled = true; sync.textContent = 'Reading…'; try { await api('/integrations/erpdocs/sync', { method: 'POST', body: {} }); toast('Invoices and DCs read from your ERP'); } catch (e) { toast(e.message, true); } edLoad(); };
+  $('#ed-edit', b).onclick = () => edEdit(v);
+}
+function edEdit(v) {
+  const bg = modal(`<h3>ERP invoice / DC link</h3>
+    <div class="hint" style="margin:-6px 0 12px">In your ERP sign in as admin and open <b>/api/desk/setup</b> (for example <code>http://mrenterprises.synology.me:8000/api/desk/setup</code>). It shows the address and the token to enter here.</div>
+    <label class="lbl">ERP address</label><input class="inp" id="ed-url" placeholder="http://mrenterprises.synology.me:8000/api/desk/docs" value="${esc(v.url || '')}">
+    <label class="lbl" style="margin-top:10px">Token ${v.hasToken ? `<span class="hint">(saved ${esc(v.tokenHint)} — leave empty to keep it)</span>` : ''}</label><input class="inp" id="ed-tok" type="password" autocomplete="off" placeholder="${v.hasToken ? 'unchanged' : 'paste the token from the ERP'}">
+    <div class="row" style="gap:12px;margin-top:10px;flex-wrap:wrap"><label class="hint"><input type="checkbox" id="ed-on" ${v.enabled || !v.url ? 'checked' : ''}> Connected (read automatically)</label>
+      <label class="hint">Every <input class="inp" id="ed-min" type="number" min="1" max="1440" value="${v.everyMin || 5}" style="width:70px;display:inline-block"> minutes</label></div>
+    <div id="ed-out" class="hint" style="margin-top:10px;min-height:20px"></div>
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn" id="ed-test">Test</button><button class="btn" data-close>Cancel</button><button class="btn primary" id="ed-save">Save and read</button></div>`);
+  const q = sel => bg.querySelector(sel), close = () => bg.remove(); q('[data-close]').onclick = close;
+  const body = () => ({ url: q('#ed-url').value.trim(), token: q('#ed-tok').value.trim(), enabled: q('#ed-on').checked, everyMin: +q('#ed-min').value || 5 });
+  const out = q('#ed-out');
+  q('#ed-test').onclick = async () => { out.textContent = 'Testing…'; try { const r = await api('/integrations/erpdocs/test', { method: 'POST', body: body() }); out.innerHTML = `<span style="color:var(--green,#16794c)">Connected to ${esc(r.name)}.</span>`; } catch (e) { out.innerHTML = `<span style="color:var(--red)">${esc(e.message)}</span>`; } };
+  q('#ed-save').onclick = async () => { const b = q('#ed-save'); b.disabled = true; out.textContent = 'Saving and reading…'; try { await api('/integrations/erpdocs', { method: 'PUT', body: body() }); await api('/integrations/erpdocs/sync', { method: 'POST', body: {} }); close(); toast('Connected — invoice and DC numbers are now shown'); } catch (e) { out.innerHTML = `<span style="color:var(--red)">${esc(e.message)}</span>`; b.disabled = false; return; } edLoad(); };
 }

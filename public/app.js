@@ -150,7 +150,7 @@ async function boot() {
   if (!S.token) return renderLogin();
   try {
     const d = await api('/bootstrap');
-    Object.assign(S, { ownOnly: !!d.ownOnly, retailRegionList: d.retailRegionList || [], me: d.me, agents: d.agents, orgs: d.organizations, settings: d.settings, convs: d.conversations, live: d.live, mode: d.mode, callsApi: !!d.callsApi, verifyToken: d.verifyToken, orderCount: d.orderCount });
+    Object.assign(S, { erpDocs: !!d.erpDocs, ownOnly: !!d.ownOnly, retailRegionList: d.retailRegionList || [], me: d.me, agents: d.agents, orgs: d.organizations, settings: d.settings, convs: d.conversations, live: d.live, mode: d.mode, callsApi: !!d.callsApi, verifyToken: d.verifyToken, orderCount: d.orderCount });
   } catch { return renderLogin(); }
   S.tab = 'mine'; S.view = location.hash.slice(1) || 'overview';
   // this person's own look (colour, background picture) is applied everywhere right after sign-in
@@ -215,8 +215,9 @@ function refreshAgentsLoad() { for (const a of S.agents) a.load = S.convs.filter
 // ---------- shell ----------
 const NAV = [['overview', 'home', 'Overview'], ['inbox', 'inbox', 'WhatsApp'], ['find', 'search', 'Company report'], ['dcs', 'doc', 'DC files'], ['itemsync', 'bolt', 'DC items sync'], ['mail', 'mail', 'Email'], ['orgs', 'org', 'Organizations'], ['links', 'link', 'WhatsApp links'], ['groups', 'team', 'Groups'], ['orders', 'box', 'Order tracking'], ['quotes', 'doc', 'Quotations'], ['scan', 'box', 'Scan backup'], ['pofollow', 'mail', 'PO follow-up'], ['cheques', 'doc', 'Cheque details'], ['store', 'cart', 'Store'], ['social', 'send', 'Social posting'], ['prodstats', 'chart', 'Product analytics'], ['retail', 'shop', 'Retail shops'], ['team', 'team', 'Team'], ['reports', 'mail', 'Reports'], ['daily', 'chart', 'Daily report'], ['integrations', 'bolt', 'Integrations'], ['settings', 'cog', 'Settings']];
 // the sections this person is allowed to use (admin-only pages are not offered to team members)
-const navAllowed = () => NAV.filter(n => ((n[0] !== 'settings' && n[0] !== 'scan' && n[0] !== 'integrations' && n[0] !== 'itemsync' && n[0] !== 'reports' && n[0] !== 'daily' && n[0] !== 'orgs' && n[0] !== 'links' && n[0] !== 'groups' && n[0] !== 'social' && n[0] !== 'prodstats') || isAdmin()) && (n[0] !== 'retail' || canRetail()) && (n[0] !== 'cheques' || canCheques()));
+const navAllowed = () => NAV.filter(n => (n[0] === 'settings' || isAdmin() || !(S.me && Array.isArray(S.me.navAllow)) || S.me.navAllow.includes(n[0])) && ((n[0] !== 'settings' && n[0] !== 'scan' && n[0] !== 'integrations' && n[0] !== 'itemsync' && n[0] !== 'reports' && n[0] !== 'daily' && n[0] !== 'orgs' && n[0] !== 'links' && n[0] !== 'groups' && n[0] !== 'social' && n[0] !== 'prodstats') || isAdmin()) && (n[0] !== 'retail' || canRetail()) && (n[0] !== 'cheques' || canCheques()));
 // ...minus the ones this person chose to hide (their own choice only; hidden sections keep running in the background)
+const navStd = () => NAV.filter(n => !['settings', 'scan', 'integrations', 'itemsync', 'reports', 'daily', 'orgs', 'links', 'groups', 'social', 'prodstats'].includes(n[0]));
 const navShown = () => { const h = (S.me && S.me.hiddenNav) || []; return navAllowed().filter(n => n[0] === 'settings' || !h.includes(n[0])); };
 const navButtons = () => navShown().map(([k, i, l]) => `<button data-v="${k}" title="${l}" class="${S.view === k ? 'on' : ''}">${ic(i)}<span>${l}</span>${k === 'inbox' ? '<span class="count" id="ibadge" hidden></span>' : k === 'find' ? '<span class="count dcabadge" id="dcabadge" hidden></span>' : ''}</button>`).join('');
 // the name and logo chosen in Settings → Login page (and the business name) are used inside the app too: sidebar, empty chat, browser tab
@@ -744,6 +745,7 @@ function viewTeam() {
           <div class="srow"><div class="lbl">Sign-in</div><div class="sval"><span>${a.username ? '@' + esc(a.username) : '—'}</span><button class="btn sm" data-pin="1">${ad ? 'Name, username & password' : 'Change password'}</button></div></div>
           ${ad ? `<div class="srow"><div class="lbl" title="This person sees Retail shops, invoices and chats only for the regions you tick">Retail regions (sees only these)</div>${regionsHtml}</div>` : ''}
           ${ad && a.role !== 'admin' ? `<div class="srow"><div class="lbl" title="Shows the Cheque details menu to this person">Cheque details</div><div class="sval"><label class="chk"><input type="checkbox" data-chq="on" ${a.chequeAccess ? 'checked' : ''}><span>Can open Cheque details</span></label><button class="btn sm" data-chqm="1">Companies &amp; edit…</button></div></div>` : ''}
+          ${ad && a.role !== 'admin' ? `<div class="srow"><div class="lbl" title="The menu sections this person can open. Everything else is removed from their menu">Menu sections</div><div class="sval"><span>${Array.isArray(a.navAllow) ? a.navAllow.length + ' section(s) chosen' : 'Standard set'}</span><button class="btn sm" data-nav="1">Choose sections</button></div></div>` : ''}
           ${ad && !self ? `<div class="srow end"><button class="btn sm danger" data-del="1">Remove from team</button></div>` : ''}
         </div>` : ''}</div>`;
     }).join('')}</div><div class="card pad" id="shpanel" style="margin-top:18px"><div class="hint">Loading company sheets…</div></div>${ad ? '<div class="card pad" id="odpanel" style="margin-top:18px"><div class="hint">Loading orders…</div></div>' : ''}</div>`;
@@ -755,6 +757,16 @@ function viewTeam() {
     try { await api('/agents/' + id, { method: 'PATCH', body: { active: e.target.checked } }); await reload(); viewTeam(); toast(e.target.checked ? 'On duty' : 'Off duty — chats will route to others'); } catch (err) { toast(err.message, true); } };
   $('.team').onclick = async e => {
     const id = e.target.closest('.person') && e.target.closest('.person').dataset.id, a = agent(id);
+    if (e.target.closest('[data-nav]')) {   // the administrator picks which menu sections this team member can use
+      const cur = Array.isArray(a.navAllow) ? a.navAllow : navStd().map(n => n[0]), all = navStd();
+      return modal(`<h3>Menu sections for ${esc(a.name)}</h3><p class="hint" style="margin:-6px 0 12px">Tick what ${esc(a.name.split(' ')[0])} can use. Unticked sections are removed from their menu.</p><div class="navpick">${all.map(([k, i, l]) => `<label class="navopt"><input type="checkbox" data-k="${k}" ${cur.includes(k) ? 'checked' : ''}>${ic(i)}<span>${l}</span></label>`).join('')}</div>
+        <div class="row" style="justify-content:space-between;margin-top:14px"><button class="btn" id="nv-std">Back to standard set</button><span class="row" style="gap:8px"><button class="btn" id="nv-c">Cancel</button><button class="btn primary" id="nv-s">Save</button></span></div>`, (bg, close) => {
+        bg.querySelector('#nv-c').onclick = close;
+        const put = async v => { try { await api('/agents/' + id, { method: 'PATCH', body: { navAllow: v } }); await reload(); close(); viewTeam(); toast('Menu sections saved'); } catch (er) { toast(er.message, true); } };
+        bg.querySelector('#nv-std').onclick = () => put(null);
+        bg.querySelector('#nv-s').onclick = () => put([...bg.querySelectorAll('[data-k]:checked')].map(x => x.dataset.k));
+      });
+    }
     if (e.target.closest('[data-chqm]')) return chAccessModal(id);
     const tg = e.target.closest('[data-set]'); if (tg) { const card = tg.closest('.person'), on = card.classList.toggle('open'); tg.setAttribute('aria-expanded', on); S.teamOpen = S.teamOpen || new Set(); on ? S.teamOpen.add(id) : S.teamOpen.delete(id); return; }
     if (e.target.closest('[data-em]')) return modal(`<h3>Email for ${esc(a.name)}</h3><div class="field"><label>Email address</label><input type="email" id="em" value="${esc(a.email || '')}" placeholder="name@company.com"><div class="hint">When a mail from an organization ${esc(a.name.split(' ')[0])} handles is forwarded in Mail, a copy is emailed here.</div></div><div class="acts"><button class="btn" id="cx">Cancel</button><button class="btn primary" id="sv">Save</button></div>`, (bg, close) => { $('#cx', bg).onclick = close; $('#sv', bg).onclick = async () => { try { await api('/agents/' + id, { method: 'PATCH', body: { email: $('#em', bg).value } }); close(); await reload(); viewTeam(); toast('Email saved'); } catch (err) { toast(err.message, true); } }; });
@@ -844,7 +856,9 @@ function viewSettings() {
   const bot = `<div class="field"><label>Business name</label><input type="text" data-k="businessName" value="${esc(s.businessName)}"></div>
         ${ta('greeting', 'Greeting', 'Use {business} for your business name.')}
         <div class="h3" style="margin-top:6px">Menu buttons <span class="hint" style="font-weight:500">(max 24 characters)</span></div>
-        <div class="grid g2" style="gap:10px">${[['guide', 'Option 1'], ['org', 'Option 2'], ['track', 'Option 3'], ['human', 'Option 4'], ['retail', 'Option 5'], ['call', 'Option 6'], ['ai', 'Option 7 · AI chat']].map(([k, l]) => `<div class="field"><label>${l}</label><input type="text" maxlength="24" data-m="${k}" value="${esc(s.menu[k])}"></div>`).join('')}</div>
+        <div class="grid g2" style="gap:10px">${[['guide', 'Option 1'], ['org', 'Option 2'], ['track', 'Option 3'], ['human', 'Option 4'], ['retail', 'Option 5'], ['call', 'Option 6'], ['ai', 'Option 7 · AI chat']].map(([k, l]) => `<div class="field"><label>${l}</label><input type="text" maxlength="24" data-m="${k}" value="${esc(s.menu[k])}"><label class="chk" style="margin-top:4px"><input type="checkbox" data-show="${k}" ${String(s.menuShow === undefined ? 'guide,track,human' : s.menuShow).split(',').includes(k) ? 'checked' : ''}><span>Show this button</span></label></div>`).join('')}</div>
+        <div class="hint">Customers see only the ticked buttons. Anything else they type is answered by the AI bot (Settings → AI assistant: switch on “AI auto-reply” and paste your Gemini key). The bot never shares confidential or security information.</div>
+        <label class="chk"><input type="checkbox" data-show="custom" ${String(s.menuShow === undefined ? 'guide,track,human' : s.menuShow).split(',').includes('custom') ? 'checked' : ''}><span>Show my custom buttons (below)</span></label>
         <div class="h3" style="margin-top:6px">Track my order · who needs only the order number</div>
         <div class="field"><label class="chk"><input type="checkbox" id="ot-woo" ${s.openTrackWoo !== '0' ? 'checked' : ''}><span>Online store (WordPress / WooCommerce) orders</span></label>
           <div class="hint">Customers type just their order number and get the details. Orders of other companies still ask for the company name first.</div></div>
@@ -890,7 +904,7 @@ function viewSettings() {
   $('#save').onclick = async () => {
     const body = { menu: {} }; if (S.lpDraft) body.loginPage = JSON.stringify(S.lpDraft);
     body.openTrackWoo = $('#ot-woo').checked ? '1' : '0'; if (openSrc) body.openTrackSrc = $$('[data-os]').filter(el => el.checked).map(el => el.dataset.os).join(',');
-    $$('[data-k]').forEach(el => body[el.dataset.k] = el.value); $$('[data-m]').forEach(el => body.menu[el.dataset.m] = el.value);
+    body.menuShow = $$('[data-show]').filter(el => el.checked).map(el => el.dataset.show).join(',') || 'guide,track,human'; $$('[data-k]').forEach(el => body[el.dataset.k] = el.value); $$('[data-m]').forEach(el => body.menu[el.dataset.m] = el.value);
     try { S.settings = await api('/settings', { method: 'PUT', body }); applyBrand(); toast('Settings saved'); } catch (e) { toast(e.message, true); }
   };
 }

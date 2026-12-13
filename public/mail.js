@@ -121,7 +121,7 @@ function openTheme() {
 }
 S.mail = { threads: [], accounts: [], folder: 'inbox', q: '', acc: '', sel: null, mails: [], img: new Set(), chk: new Set(), page: 0, rail: true, more: false, drafts: [], scheduled: [], drawer: false, filter: '', open: new Set(), reply: null, cw: null, cur: '', mcur: '' };
 const PAGE = 50;
-const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const fmtSize = n => n > 1073741824 ? (n / 1073741824).toFixed(2) + ' GB' : n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 const readFiles = files => Promise.all([...files].map(f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok({ filename: f.name, type: f.type, size: f.size, b64: String(r.result).split(',')[1] }); r.onerror = no; r.readAsDataURL(f); })));
 S.mail.arch = { rows: [], loading: false, capped: false, missing: false, days: 365 };
 const mthread = id => S.mail.threads.find(t => t.id === id) || S.mail.arch.rows.find(t => t.id === id);
@@ -188,7 +188,7 @@ function inFolder(t, f) {
   if (f === 'spam') return !!t.spam && !t.trashed;
   if (t.trashed || t.spam) return false;
   if (f === 'important') return !!t.important;
-  if (f === 'inbox') return t.status === 'open' && (t.agentId === me || (t.sharedWith || []).includes(me));
+  if (f === 'inbox') return t.status === 'open' && (t.agentId === me || (t.sharedWith || []).includes(me) || !!t.viaFull || (isAdmin() && !!S.mail.acc && t.accountId === S.mail.acc)); // admin: picking a mailbox shows that whole mailbox
   if (f === 'unassigned') return t.status === 'open' && !t.agentId;
   if (f === 'star') return t.starred;
   if (f === 'sent') return t.sent;
@@ -265,7 +265,7 @@ function railCounts() {
   const c = { inbox: 0, unassigned: 0, labels: {} }, me = S.me.id;
   for (const t of S.mail.threads) {
     if (!t.unread || t.trashed || t.spam || (S.mail.acc && t.accountId !== S.mail.acc)) continue;
-    if (t.status === 'open') { if (t.agentId === me || (t.sharedWith || []).includes(me)) c.inbox++; else if (!t.agentId) c.unassigned++; }
+    if (t.status === 'open') { if (t.agentId === me || (t.sharedWith || []).includes(me) || t.viaFull || (isAdmin() && S.mail.acc)) c.inbox++; else if (!t.agentId) c.unassigned++; }
     if (t.labels) for (const l of t.labels) c.labels[l] = (c.labels[l] || 0) + 1;
   }
   return c;
@@ -358,7 +358,7 @@ function accRestore() {
 function viewMail() {
   const first = !S.mail.loaded;
   mailScreen(); if (first) { const m = $('#gmain'); if (m) m.innerHTML = `<div class="empty"><div><div class="big">${ic('mail')}</div><b>Loading your mail…</b></div></div>`; }
-  const gotMail = api('/mailbox').then(d => { S.mail.threads = d.threads; S.mail.accounts = d.accounts; S.mail.defAcc = d.defaultAccount || ''; S.mail.labels = d.labels || []; S.mail.perms = d.perms || {}; S.mail.loaded = true; accRestore(); }).catch(e => toast(e.message, true));
+  const gotMail = api('/mailbox').then(d => { S.mail.threads = d.threads; S.mail.accounts = d.accounts; S.mail.defAcc = d.defaultAccount || ''; S.mail.labels = d.labels || []; S.mail.perms = d.perms || {}; S.mail.loaded = true; accRestore(); if (S.mail.acc && !S.mail.accounts.some(a => a.id === S.mail.acc)) S.mail.acc = ''; }).catch(e => toast(e.message, true));
   loadTheme().then(() => { if (S.view === 'mail' && $('#gm')) { applyTheme(); applyBg(); } }).catch(() => {}); loadSig();
   Promise.all([gotMail, loadExtra()]).then(() => {
     if (S.view !== 'mail' || !$('#gm')) return; // the person already went to another page
@@ -392,7 +392,7 @@ function mailScreen() {
   gmRender(); backProgress();
 }
 async function loadExtra() { try { S.mail.drafts = (await api('/mailbox/drafts')).drafts; S.mail.scheduled = (await api('/mailbox/scheduled')).scheduled; } catch {} }
-async function mreload() { const d = await api('/mailbox'); S.mail.threads = d.threads; S.mail.accounts = d.accounts; S.mail.defAcc = d.defaultAccount || ''; S.mail.labels = d.labels || []; S.mail.perms = d.perms || {}; await loadExtra(); if (S.mail.folder === 'archive') archiveLoad(S.mail.q, true); if (S.mail.sel && !mthread(S.mail.sel)) S.mail.sel = null; gmRender(); }
+async function mreload() { const d = await api('/mailbox'); S.mail.threads = d.threads; S.mail.accounts = d.accounts; if (S.mail.acc && !d.accounts.some(a => a.id === S.mail.acc)) S.mail.acc = ''; /* a mailbox you can no longer open must not stay selected */ S.mail.defAcc = d.defaultAccount || ''; S.mail.labels = d.labels || []; S.mail.perms = d.perms || {}; await loadExtra(); if (S.mail.folder === 'archive') archiveLoad(S.mail.q, true); if (S.mail.sel && !mthread(S.mail.sel)) S.mail.sel = null; gmRender(); }
 function gmLayer() { // an open email is one Back step: Alt+← returns to the list instead of leaving the section
   if (S.mail.sel && !(S.mail.lay && LAYERS.includes(S.mail.lay))) S.mail.lay = layerPush(() => { S.mail.lay = null; if (S.mail.reply && S.mail.reply.flush) S.mail.reply.flush(); S.mail.sel = null; gmRender(); });
   else if (!S.mail.sel && S.mail.lay) { const l = S.mail.lay; S.mail.lay = null; layerDrop(l); }
@@ -448,10 +448,10 @@ function gmList() {
   const lkey = [S.mail.folder, S.mail.q, S.mail.acc, S.mail.filter, S.mail.page].join('|'); if (S.mail.listKey !== lkey) { S.mail.listKey = lkey; S.mail.listY = 0; } // a different folder / search / page starts at the top
   const list = all.slice(S.mail.page * PAGE, S.mail.page * PAGE + PAGE), sel = S.mail.chk, ids = list.map(t => t.id), nsel = ids.filter(i => sel.has(i)).length;
   const bulk = nsel > 0, fname = (S.mail.q ? 'Search results' : (FOLDER_NAME[S.mail.folder] || S.mail.folder.replace('label:', ''))) + (S.mail.folder === 'archive' && S.mail.arch.capped ? ' — newest 300, type to narrow' : '');
-  const unreadTotal = S.mail.threads.filter(t => t.unread > 0 && inFolder(t, S.mail.folder)).length;
+  const unreadTotal = S.mail.threads.filter(t => t.unread > 0 && inFolder(t, S.mail.folder) && (!S.mail.acc || t.accountId === S.mail.acc)).length;
   $('#gmain').innerHTML = `<div class="gm-tools">
       <div class="selbox"><label class="cb"><input type="checkbox" id="gall" ${nsel && nsel === ids.length ? 'checked' : ''} ${ids.length ? '' : 'disabled'}><i class="${nsel && nsel < ids.length ? 'part' : ''}"></i></label><button class="ib sm" id="gsm" title="Select">${ic('chevD')}</button></div>
-      ${bulk ? (S.mail.folder === 'trash' ? `<button class="ib" data-b="restore" title="Restore to inbox">${ic('restore')}</button><button class="ib" data-b="purge" title="Delete forever">${ic('trash')}</button>` : `<button class="ib" data-b="archive" title="${S.mail.folder === 'done' ? 'Move to inbox' : 'Mark as done (archive)'}">${ic('archive')}</button><button class="ib" data-b="${S.mail.folder === 'spam' ? 'restore' : 'spam'}" title="${S.mail.folder === 'spam' ? 'Not spam' : 'Report spam'}">${ic('spamI')}</button><button class="ib" data-b="trash" title="Delete">${ic('bin')}</button>`) + `<button class="ib" data-b="unread" title="Mark as unread">${ic('mail')}</button><button class="ib" data-b="read" title="Mark as read">${ic('mailopen')}</button><button class="ib" data-b="star" title="Star">${ic('star')}</button><button class="ib" data-b="important" title="Toggle important">${ic('imp')}</button><button class="ib" data-b="label" title="Label as">${ic('label')}</button><span class="hint selc">${nsel} selected</span>`
+      ${bulk ? (S.mail.folder === 'trash' ? `<button class="ib" data-b="restore" title="Restore to inbox">${ic('restore')}</button><button class="ib" data-b="purge" title="Delete forever">${ic('trash')}</button>` : `<button class="ib" data-b="archive" title="${S.mail.folder === 'done' ? 'Move to inbox' : 'Mark as done (archive)'}">${ic('archive')}</button><button class="ib" data-b="${S.mail.folder === 'spam' ? 'restore' : 'spam'}" title="${S.mail.folder === 'spam' ? 'Not spam' : 'Report spam'}">${ic('spamI')}</button><button class="ib" data-b="trash" title="Delete">${ic('bin')}</button>`) + `<button class="ib" data-b="unread" title="Mark as unread">${ic('mail')}</button><button class="ib" data-b="read" title="Mark as read">${ic('mailopen')}</button><button class="ib" data-b="star" title="Star">${ic('star')}</button><button class="ib" data-b="important" title="Toggle important">${ic('imp')}</button><button class="ib" data-b="label" title="Label as">${ic('label')}</button><button class="ib" data-b="popdf" title="Download the PDFs of the selected mails, each named by the PO number inside it" style="width:auto;padding:0 10px;gap:6px;display:inline-flex;align-items:center;font-size:12.5px;font-weight:600">${ic('doc')} PDFs by PO</button><span class="hint selc">${nsel} selected</span>`
         : `<button class="ib" id="grf" title="Refresh">${ic('refresh')}</button><span class="gm-fn">${esc(fname)}</span>${S.mail.q && S.mail.searching ? `<span class="hint srch">${ic('refresh')} Searching all mail${S.mail.pending ? ` — loading ${S.mail.pending} more` : ''}…</span>` : ''}${unreadTotal ? `<span class="hint">${unreadTotal} unread</span>` : ''}${S.mail.folder === 'trash' && all.length ? `<button class="btn sm" id="gempty">Empty Bin now</button>` : ''}`}
       <span class="sp"></span><span class="pg">${all.length ? `${S.mail.page * PAGE + 1}–${Math.min(all.length, (S.mail.page + 1) * PAGE)} of ${all.length}` : '0'}</span>
       <button class="ib" id="gpv" title="Newer" ${S.mail.page ? '' : 'disabled'}>${ic('chevL')}</button><button class="ib" id="gnx" title="Older" ${S.mail.page < pages - 1 ? '' : 'disabled'}>${ic('chevR')}</button></div>
@@ -471,7 +471,7 @@ function gmList() {
   $('#gall').onchange = e => { ids.forEach(i => e.target.checked ? sel.add(i) : sel.delete(i)); gmList(); };
   $('#gsm').onclick = e => gmenu(e.currentTarget, [['All', () => ids.forEach(i => sel.add(i))], ['None', () => sel.clear()], ['Read', () => { sel.clear(); list.filter(t => !t.unread).forEach(t => sel.add(t.id)); }], ['Unread', () => { sel.clear(); list.filter(t => t.unread).forEach(t => sel.add(t.id)); }], ['Starred', () => { sel.clear(); list.filter(t => t.starred).forEach(t => sel.add(t.id)); }]].map(([t, f]) => ({ t, f: () => { f(); gmList(); } })));
   if ($('#grf')) $('#grf').onclick = e => { e.currentTarget.classList.add('spin'); mreload().catch(err => toast(err.message, true)); };
-  $$('[data-b]', $('#gmain')).forEach(b => b.onclick = async e => { const k = b.dataset.b, picked = [...sel]; if (k === 'label') return labelMenu(b, picked); if (k === 'purge' && !await gconfirm('Delete forever?')) return; tdo(picked, k === 'archive' && S.mail.folder === 'done' ? 'reopen' : k); });
+  $$('[data-b]', $('#gmain')).forEach(b => b.onclick = async e => { const k = b.dataset.b, picked = [...sel]; if (k === 'label') return labelMenu(b, picked); if (k === 'popdf') return bulkPoPdfs(picked, b); if (k === 'purge' && !await gconfirm('Delete forever?')) return; tdo(picked, k === 'archive' && S.mail.folder === 'done' ? 'reopen' : k); });
   if ($('#gempty')) $('#gempty').onclick = async () => { if (await gconfirm('Delete all conversations in the Bin forever? (Gmail also clears its own Bin after 30 days.)')) tdo(all.map(t => t.id), 'purge'); };
   $('#gpv').onclick = () => { S.mail.page--; gmList(); }; $('#gnx').onclick = () => { S.mail.page++; gmList(); };
   $$('[data-ft]', $('#gmain')).forEach(b => b.onclick = () => { S.mail.filter = b.dataset.ft; S.mail.page = 0; gmList(); });
@@ -687,7 +687,7 @@ function gmThread0() {
   $('#mal').onclick = e => labelMenu(e.currentTarget, [t.id]);
   if ($('#mas')) $('#mas').onclick = e => gmenu(e.currentTarget, S.agents.filter(x => x.active && x.id !== t.agentId).map(x => ({ t: 'Hand over to ' + x.name, dot: x.color, f: async () => { try { await mpost(t.id, 'assign', { agentId: x.id }); toast('Handed over to ' + x.name); S.mail.sel = null; await mreload(); } catch (err) { toast(err.message, true); } } })));
   if ($('#mfl')) $('#mfl').onclick = () => filterModal(t); if ($('#mff')) $('#mff').onclick = () => searchPanel({ from: t.whoEmail || '' }, true);
-  $('#mpr').onclick = () => window.print();
+  $('#mpr').onclick = () => printThread(t);
   $('#mnw').onclick = () => idx > 0 && openMail(vis[idx - 1].id); $('#mol').onclick = () => idx >= 0 && idx < vis.length - 1 && openMail(vis[idx + 1].id);
 }
 function msgHtml(m, tok) {
@@ -715,7 +715,7 @@ function msgMenu(anchor, t, mid) {
     { t: 'Reply', f: () => go('reply') }, { t: 'Reply all', f: () => go('all') }, { t: 'Forward', f: () => go('fwd') }, '-',
     { t: 'Mark as unread', f: async () => { try { await mpost(t.id, 'unread'); S.mail.sel = null; await mreload(); toast('Marked as unread'); } catch (e) { toast(e.message, true); } } },
     { t: t.important ? 'Not important' : 'Mark as important', f: () => tdo([t.id], 'important') },
-    { t: 'Print', f: () => window.print() }, '-',
+    { t: 'Print', f: () => printThread(S.mail.sel && mthread(S.mail.sel) || t, mid) }, '-',
     ...(trashed ? [{ t: 'Restore', f: () => tdo([t.id], 'restore') }, ...(t.trashed ? [{ t: 'Delete forever', f: async () => { if (await gconfirm('Delete forever?')) tdo([t.id], 'purge'); } }] : [])]
       : [{ t: 'Move to Done (archive)', f: () => tdo([t.id], t.status === 'resolved' ? 'reopen' : 'archive') }, { t: 'Report spam', f: () => tdo([t.id], 'spam') }, { t: 'Delete', f: () => delMsg(t, mid) }]),
   ]);
@@ -982,7 +982,7 @@ function chipField(id, list, onChange, grp) {
   box.flush = () => { const i = inp0; if (i && i.value.trim()) { const v = i.value; i.value = ''; add(v); draw(); } }; draw(); return box;
 }
 const contactList = () => ''; // suggestions now come from the custom box in pick.js (no-reply senders hidden)
-const attHtml = files => files.map((f, i) => `<span class="fchip lf" data-lf="${i}" title="Click to preview">${fileKind(f.filename, f.type) === 'image' ? `<img class="fth" src="data:${esc(f.type || 'image/png')};base64,${f.b64}">` : fileIcon(f.filename, f.type, 18)} ${esc(f.filename)} <small>${fmtSize(f.size)}</small><button type="button" data-rm="${i}" title="Remove">×</button></span>`).join('');
+const attHtml = files => files.map((f, i) => `<span class="fchip lf" data-lf="${i}" title="Click to preview">${!f.big && fileKind(f.filename, f.type) === 'image' ? `<img class="fth" src="data:${esc(f.type || 'image/png')};base64,${f.b64}">` : fileIcon(f.filename, f.type, 18)} ${esc(f.filename)} <small>${fmtSize(f.size)}${f.big ? ' · sent as a link' : ''}</small><button type="button" data-rm="${i}" title="Remove">×</button></span>`).join('');
 
 // ---------- inline reply / forward ----------
 function replyBox() {
@@ -997,7 +997,7 @@ function replyBox() {
     <div class="rcc" id="rccw" ${cc.length ? '' : 'hidden'}><span>Cc</span><div id="rccc"></div></div>
     <div class="rcc" id="rbcw" hidden><span>Bcc</span><div id="rbcc"></div></div>
     <div class="rte-ed" id="red" contenteditable="true" role="textbox" aria-multiline="true" data-ph="Write your message…">${dr ? dr.html : fwdBody}</div>${sigPrevHtml()}<div class="fchips" id="rfl"></div>
-    ${rteBar()}<div class="rfoot"><button class="btn primary sendb" id="rsend">Send</button><label class="ib" title="Attach files">${ic('clip')}<input type="file" id="rfi" multiple hidden></label><button type="button" class="ib" id="rq" title="Attach a quotation (adds the PDF and a short message)">${ic('doc')}</button>${isF ? `<label class="hint" style="display:flex;align-items:center;gap:6px;margin-left:8px" title="Finds who handles the original sender's organization / domain (routing rules) and emails them a copy"><input type="checkbox" id="rcopy" checked> Send a copy to the person who handles this organization</label>` : ''}<span class="sp"></span><button class="ib" id="rdis" title="Discard draft">${ic('trash')}</button></div></div>`;
+    ${rteBar()}<div class="rfoot"><button class="btn primary sendb" id="rsend">Send</button><label class="ib" title="Attach files">${ic('clip')}<input type="file" id="rfi" multiple hidden></label><button type="button" class="ib" id="rq" title="Attach a quotation (adds the PDF and a short message)" style="width:auto;padding:0 10px;gap:6px;display:inline-flex;align-items:center;font-size:12.5px;font-weight:600">${ic('doc')} Quotation</button>${isF ? `<label class="hint" style="display:flex;align-items:center;gap:6px;margin-left:8px" title="Finds who handles the original sender's organization / domain (routing rules) and emails them a copy"><input type="checkbox" id="rcopy" checked> Send a copy to the person who handles this organization</label>` : ''}<span class="sp"></span><button class="ib" id="rdis" title="Discard draft">${ic('trash')}</button></div></div>`;
   const grp = {}, toBox = chipField('to', to, null, grp), ccBox = chipField('cc', cc, null, grp), bcBox = chipField('bcc', bcc, null, grp); $('#rtoc').appendChild(toBox); $('#rccc').appendChild(ccBox); $('#rbcc').appendChild(bcBox);
   const ed = $('#red'); rteWire(host, ed); if (!r.auto) { if (!isF) ed.focus({ preventScroll: true }); else toBox.querySelector('input').focus({ preventScroll: true }); }
   // Gmail-style: a reply starts as one line of names ("Name (domain), … 8 more"); click it to open To / Cc / Bcc
@@ -1025,6 +1025,7 @@ function replyBox() {
   r.flush = saveNow; ed.addEventListener('input', () => { touched = true; clearTimeout(tmr); tmr = setTimeout(saveNow, 1500); });
   $('#rdis').onclick = () => { dropDraft(); replyClose(); };
   const send = async () => {
+    if (S.mail.up) return toast('A large file is still uploading — wait until it finishes', true);
     toBox.flush(); ccBox.flush(); bcBox.flush(); const b = $('#rsend'); if (!plain(ed) && !isF) return toast('The message is empty', true);
     b.disabled = true; b.textContent = 'Sending…'; clearTimeout(tmr);
     try { const sent = await api(`/mailbox/${t.id}/reply`, { method: 'POST', body: { text: plain(ed) || '(forwarded)', html: ed.innerHTML, replyAll: false, forward: isF, copyHandler: isF ? !!($('#rcopy') && $('#rcopy').checked) : undefined, to: to.join(','), cc: cc.join(','), bcc: bcc.join(','), attachments: files } }); qts.forEach(id => api('/quotes/' + id + '/marksent', { method: 'POST', body: { to: [...to, ...cc].join(', ') } }).catch(() => {})); dropDraft(); S.mail.reply = null; const hc = sent && sent.handlerCopy; toast(isF ? (hc ? (hc.emailed ? `Forwarded — a copy was emailed to ${hc.name}${hc.org ? ' (' + hc.org + ')' : ''}` : `Forwarded — ${hc.name} can now see it in Mail (add their email in Team to also email a copy)`) : 'Message forwarded') : 'Message sent'); openMail(t.id); }
@@ -1070,7 +1071,7 @@ function cwDraw(focus) {
       <div class="cw-r"><input type="text" id="cwsub" placeholder="Subject" value="${esc(c.subject)}" autocomplete="off"></div>
       <div class="rte-ed cw-ed" id="cwed" contenteditable="true" role="textbox" aria-multiline="true">${c.html}</div>${sigPrevHtml()}<div class="fchips" id="cwfl">${attHtml(c.files)}</div>
       <div class="cw-drop" id="cwdrop">Drop files here to attach</div>${rteBar()}
-      <div class="rfoot"><div class="split"><button class="btn primary sendb" id="cws">Send</button><button class="btn primary sch" id="cwsch" title="More send options">${ic('chevD')}</button></div><label class="ib" title="Attach files">${ic('clip')}<input type="file" id="cwfi" multiple hidden></label><button type="button" class="ib" id="cwq" title="Attach a quotation (adds the PDF, the company's email and a short message)">${ic('doc')}</button><span class="hint">Ctrl+Enter to send</span><span class="sp"></span><button class="ib" id="cwd" title="Discard draft">${ic('trash')}</button></div></div>`;
+      <div class="rfoot"><div class="split"><button class="btn primary sendb" id="cws">Send</button><button class="btn primary sch" id="cwsch" title="More send options">${ic('chevD')}</button></div><label class="ib" title="Attach files">${ic('clip')}<input type="file" id="cwfi" multiple hidden></label><button type="button" class="ib" id="cwq" title="Attach a quotation (adds the PDF, the company's email and a short message)" style="width:auto;padding:0 10px;gap:6px;display:inline-flex;align-items:center;font-size:12.5px;font-weight:600">${ic('doc')} Quotation</button><span class="hint">Ctrl+Enter to send</span><span class="sp"></span><button class="ib" id="cwd" title="Discard draft">${ic('trash')}</button></div></div>`;
   const ed = $('#cwed'); rteWire(w, ed);
   const auto = () => { clearTimeout(c.auto); c.auto = setTimeout(() => { if (S.mail.cw !== c || c.dead) return; const e2 = $('#cwed'); if (c.to.length || c.subject || (e2 && plain(e2))) cwSave(c, e2); }, 1500); };
   const grp = {}, to = chipField('to', c.to, auto, grp), cc = chipField('cc', c.cc, auto, grp), bc = chipField('bcc', c.bcc, auto, grp); ed.addEventListener('input', auto); $('#cwto').appendChild(to); $('#cwcc2').appendChild(cc); $('#cwbc2').appendChild(bc);
@@ -1093,6 +1094,7 @@ function cwDraw(focus) {
   $('#cwfl').onclick = e => { const x = e.target.closest('[data-rm]'); if (x) { c.files.splice(+x.dataset.rm, 1); $('#cwfl').innerHTML = attHtml(c.files); return; } const l = e.target.closest('[data-lf]'); if (l) previewLocal(c.files, +l.dataset.lf); };
   w.ondragover = e => { e.preventDefault(); w.classList.add('over'); }; w.ondragleave = () => w.classList.remove('over'); w.ondrop = async e => { e.preventDefault(); w.classList.remove('over'); await addFiles(e.dataTransfer.files); };
   const check = () => {
+    if (S.mail.up) return toast('A large file is still uploading — wait until it finishes', true), false;
     to.flush(); cc.flush(); bc.flush(); const bad = [...c.to, ...c.cc, ...c.bcc].find(x => !MAIL_RE.test(x));
     if (!c.to.length) return toast('Add at least one recipient', true), false; if (bad) return toast(`"${bad}" is not a valid email address`, true), false;
     if (!plain(ed) && !c.files.length) return toast('The message is empty', true), false; return true;
@@ -1267,23 +1269,33 @@ document.addEventListener('keydown', e => {
 async function rulesModal() {
   const { rules } = await api('/mailbox/rules'), { internal } = await api('/mailbox/internal'), ag = S.agents.filter(a => a.active), accs = S.mail.accounts;
   const nm = id => (agent(id) || {}).name || '—', an = id => id ? ((accs.find(a => a.id === id) || {}).label || 'Mailbox') : 'All mailboxes';
-  modal(`<h3>Routing rules</h3><p class="hint" style="margin-bottom:12px">Mail from a company’s domain (or a single address) — or mail that has them in <b>To / CC</b> or inside a <b>forwarded</b> message — goes <b>only</b> to the person you pick — nobody else sees it. Anything that matches no rule stays with the admin as <i>Unassigned</i>. Use the same person for many domains, or set a rule for just one Gmail.</p>
-    ${rules.map(r => `<div class="card pad" style="margin-bottom:8px;padding:10px 14px"><div class="row" style="justify-content:space-between"><div><b>${r.all ? 'All mail' : esc(r.pattern)}</b><div class="hint">${esc(an(r.accountId))} → <b>${esc(nm(r.agentId))}</b>${r.all ? ' <span class="pill violet">sees every conversation</span>' : ''}</div></div><button class="btn sm ghost danger" data-rm="${r.id}" title="Delete rule">${ic('trash')}</button></div></div>`).join('') || '<div class="hint" style="margin-bottom:10px">No rules yet.</div>'}
+  modal(`<h3>Routing rules</h3><p class="hint" style="margin-bottom:12px">Mail from a company’s domain (or a single address) — or mail that has them in <b>To / CC</b> or inside a <b>forwarded</b> message — goes <b>only</b> to the person you pick — nobody else sees it. Anything that matches no rule stays with the admin as <i>Unassigned</i>. Use the same person for many domains, or set a rule for just one Gmail. An <b>Except</b> rule does the opposite: it keeps those domains / addresses away from one person, even if they see all the mail of a mailbox. Type one of your own mailbox addresses (like <i>huzaifa@mrenterprises.co.uk</i>) to hide that whole mailbox from them.</p>
+    ${rules.map(r => `<div class="card pad" style="margin-bottom:8px;padding:10px 14px"><div class="row" style="justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:nowrap"><div style="flex:1 1 auto;min-width:0;overflow-wrap:anywhere;word-break:break-word"><b>${r.all ? 'All mail' : r.except ? 'Except ' + esc(r.pattern) : esc(r.pattern)}</b><div class="hint">${esc(an(r.accountId))} ${r.except ? '✕' : '→'} <b>${esc(nm(r.agentId))}</b>${r.all ? ' <span class="pill violet">sees every conversation</span>' : ''}${r.all && r.only ? ' <span class="pill amber">only this mailbox</span>' : ''}${r.all && r.catchAll ? ' <span class="pill green">gets all other &amp; unassigned mail</span>' : ''}${r.all && r.skip ? `<div class="hint">Except: ${esc(r.skip)}</div>` : ''}${r.except ? ' <span class="pill red">hidden from them</span>' : ''}</div></div><div class="row" style="gap:2px;flex:0 0 auto;flex-wrap:nowrap;align-items:center"><button class="btn sm ghost" data-ed="${r.id}" title="Edit rule">${ic('pencil')}</button><button class="btn sm ghost danger" data-rm="${r.id}" title="Delete rule">${ic('trash')}</button></div></div></div>`).join('') || '<div class="hint" style="margin-bottom:10px">No rules yet.</div>'}
     <div class="card pad" style="margin-top:10px;background:var(--surface-2)"><div class="h3" style="font-size:13.5px">Add a rule</div>
-      <div class="field"><label>What do they get?</label><select id="rt"><option value="some">Specific mail: from these domains / addresses</option><option value="all">All mail of one mailbox (they see every conversation in it)</option></select></div>
+      <div class="field"><label>What do they get?</label><select id="rt"><option value="some">Specific mail: from these domains / addresses</option><option value="all">All mail of one mailbox (they see every conversation in it)</option><option value="except">Except: hide these domains / addresses (or a whole mailbox) from this person</option></select></div>
       <div class="field" id="rpf"><label>Domain(s) or email(s) <span class="hint">— separate several with commas</span></label><input type="text" id="rp" placeholder="hilton.com, billing@marriott.com"></div>
-      <div class="grid g2" style="gap:12px"><div class="field"><label>Send to</label><select id="ra">${ag.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>
+      <div class="grid g2" style="gap:12px"><div class="field"><label id="rtl">Send to</label><select id="ra">${ag.map(a => `<option value="${a.id}">${esc(a.name)}</option>`).join('')}</select></div>
       <div class="field"><label>In mailbox</label><select id="rm"><option value="" id="rm0">All mailboxes</option>${accs.map(a => `<option value="${a.id}">${esc(a.label)}</option>`).join('')}</select></div></div>
-      <button class="btn primary" id="radd">${ic('plus')} Add rule</button></div>
+      <div id="ronly" style="display:none"><div class="field"><label>Except these domains / addresses <span class="hint">— optional, they will not get or see them</span></label><input type="text" id="rsk" placeholder="hbl.com, bipl.io, billing@marriott.com"></div>
+        <div class="field"><label class="chk"><input type="checkbox" id="rca"><span>Also give them all other mail and all unassigned mail of this mailbox</span></label></div>
+        <div class="field"><label class="chk"><input type="checkbox" id="ro"><span>Only this mailbox — hide every other mailbox from them</span></label></div></div>
+      <div class="row" style="gap:8px"><button class="btn primary" id="radd">${ic('plus')} Add rule</button><button class="btn" id="rcancel" style="display:none">Cancel edit</button></div></div>
     <div class="card pad" style="margin-top:10px"><div class="h3" style="font-size:13.5px">My company’s own addresses</div>
       <div class="hint" style="margin-bottom:6px">Mail from these (colleagues who forward or CC you) is routed by the <b>client</b> in To / CC or the original sender inside the forwarded mail — not by the colleague.</div>
       <div class="row"><input type="text" id="rint" placeholder="mrenterprises.com, boss@gmail.com" value="${esc(internal.join(', '))}" style="flex:1"><button class="btn" id="rints">Save</button></div></div>
     <div class="acts"><button class="btn" id="rap" title="Re-route mail already in the app (skips ones you handed over by hand)">Apply to existing mail</button><button class="btn" id="cx">Close</button></div>`, (bg, close) => {
     $('#cx', bg).onclick = () => { close(); mreload().catch(() => {}); };
-    $('#rt', bg).onchange = () => { const all = $('#rt', bg).value === 'all'; $('#rpf', bg).style.display = all ? 'none' : ''; $('#rm0', bg).hidden = all; $('#rm0', bg).disabled = all; if (all && !$('#rm', bg).value && accs[0]) $('#rm', bg).value = accs[0].id; };
-    $('#radd', bg).onclick = async e => { e.target.disabled = true; try { await api('/mailbox/rules', { method: 'POST', body: { all: $('#rt', bg).value === 'all', pattern: $('#rp', bg).value, agentId: $('#ra', bg).value, accountId: $('#rm', bg).value } }); const r = await api('/mailbox/rules/apply', { method: 'POST' }); toast(r.moved ? `Rule saved — ${r.moved} existing conversation${r.moved > 1 ? 's' : ''} moved` : 'Rule saved'); close(); rulesModal(); } catch (err) { toast(err.message, true); e.target.disabled = false; } };
+    $('#rt', bg).onchange = () => { const k = $('#rt', bg).value, all = k === 'all'; $('#rpf', bg).style.display = all ? 'none' : ''; $('#ronly', bg).style.display = all ? '' : 'none'; $('#rtl', bg).textContent = k === 'except' ? 'Hide from' : 'Send to'; $('#rm0', bg).hidden = all; $('#rm0', bg).disabled = all; if (all && !$('#rm', bg).value && accs[0]) $('#rm', bg).value = accs[0].id; };
+    let editId = null; const isAll = () => $('#rt', bg).value === 'all';
+    $('#radd', bg).onclick = async e => { e.target.disabled = true; try { await api('/mailbox/rules' + (editId ? '/' + editId : ''), { method: editId ? 'PUT' : 'POST', body: { all: isAll(), except: $('#rt', bg).value === 'except', only: isAll() && $('#ro', bg).checked, catchAll: isAll() && $('#rca', bg).checked, skip: isAll() ? $('#rsk', bg).value : '', pattern: $('#rp', bg).value, agentId: $('#ra', bg).value, accountId: $('#rm', bg).value } }); const r = await api('/mailbox/rules/apply', { method: 'POST' }); toast(r.moved ? `Rule saved — ${r.moved} existing conversation${r.moved > 1 ? 's' : ''} moved` : 'Rule saved'); close(); rulesModal(); } catch (err) { toast(err.message, true); e.target.disabled = false; } };
     $('#rints', bg).onclick = async () => { try { await api('/mailbox/internal', { method: 'PUT', body: { internal: $('#rint', bg).value } }); const r = await api('/mailbox/rules/apply', { method: 'POST' }); toast(r.moved ? `Saved — ${r.moved} conversation${r.moved > 1 ? 's' : ''} re-routed` : 'Saved'); } catch (e) { toast(e.message, true); } };
     $('#rap', bg).onclick = async () => { const r = await api('/mailbox/rules/apply', { method: 'POST' }); toast(`${r.moved} conversation${r.moved === 1 ? '' : 's'} re-routed`); };
+    const endEdit = () => { editId = null; $('#radd', bg).innerHTML = `${ic('plus')} Add rule`; $('#rcancel', bg).style.display = 'none'; };
+    $('#rcancel', bg).onclick = () => { endEdit(); close(); rulesModal(); };
+    bg.addEventListener('click', e => { const b = e.target.closest('[data-ed]'); if (!b) return; const r = rules.find(x => x.id === b.dataset.ed); if (!r) return;
+      editId = r.id; $('#rt', bg).value = r.all ? 'all' : r.except ? 'except' : 'some'; $('#rt', bg).onchange();
+      $('#rp', bg).value = r.pattern || ''; $('#ra', bg).value = r.agentId; $('#rm', bg).value = r.accountId || ''; $('#rsk', bg).value = r.skip || ''; $('#rca', bg).checked = !!r.catchAll; $('#ro', bg).checked = !!r.only;
+      $('#radd', bg).innerHTML = `${ic('pencil')} Save changes`; $('#rcancel', bg).style.display = ''; $('#radd', bg).scrollIntoView({ block: 'center', behavior: 'smooth' }); });
     bg.onclick = async e => { const d = e.target.closest('[data-rm]'); if (d && await gconfirm('Delete this rule? Existing conversations stay where they are.')) { await api('/mailbox/rules/' + d.dataset.rm, { method: 'DELETE' }); close(); rulesModal(); } };
   });
 }
@@ -1412,8 +1424,17 @@ const KCOL = { pdf: '#d93025', sheet: '#188038', text: '#5f6368', video: '#8430c
 const mailFileUrl = (m, f, tok, q = '') => `/api/mailbox/file/${m.id || m}/${f.i ?? f}?token=${tok}${q}`;
 function mailFileCard(m, f, tok) {
   const k = fileKind(f.name, f.type), th = k === 'image' ? `<img loading="lazy" src="${mailFileUrl(m, f, tok, '&inline=1')}" alt="">` : `<span class="fic-big">${fileIcon(f.name, f.type, 46)}</span>`;
-  return `<div class="fcard" data-pv="${m.id}" data-i="${f.i}" tabindex="0" role="button" aria-label="Open ${esc(f.name)}" title="Click or press Enter to open"><div class="fth2">${th}</div><div class="fin"><span class="fn">${esc(f.name)}</span><small>${fmtSize(f.size)}</small></div><a class="fdl ib sm" data-dl href="${mailFileUrl(m, f, tok)}" download title="Download">${ic('down')}</a></div>`;
+  return `<div class="fcard" data-pv="${m.id}" data-i="${f.i}" draggable="true" tabindex="0" role="button" aria-label="Open ${esc(f.name)}" title="Click or press Enter to open · drag it to another program (desktop, folder, Outlook, WhatsApp...) to copy the file there"><div class="fth2">${th}</div><div class="fin"><span class="fn">${esc(f.name)}</span><small>${fmtSize(f.size)}</small></div><a class="fdl ib sm" data-dl href="${mailFileUrl(m, f, tok)}" download title="Download">${ic('down')}</a></div>`;
 }
+// Drag an attachment card out of the browser: Chrome / Edge then create the real file (same name) where it is dropped - the desktop, a folder, Outlook, WhatsApp Desktop, an ERP window ...
+const DRAG_MIME = { pdf: 'application/pdf', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls: 'application/vnd.ms-excel', xlsm: 'application/vnd.ms-excel.sheet.macroEnabled.12', csv: 'text/csv', doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', txt: 'text/plain', zip: 'application/zip' };
+document.addEventListener('dragstart', e => {
+  const c = e.target.closest && e.target.closest('.fcard[data-pv]'); if (!c || !e.dataTransfer) return;
+  const m = (S.mail.mails || []).find(x => String(x.id) === c.dataset.pv), f = m && (m.files || []).find(x => String(x.i) === c.dataset.i); if (!f) return;
+  const url = new URL(mailFileUrl(m, f, encodeURIComponent(S.token), '&dl=1'), location.href).href, ext = (String(f.name).match(/\.([A-Za-z0-9]+)$/) || [])[1] || '', mime = DRAG_MIME[ext.toLowerCase()] || f.type || 'application/octet-stream';
+  e.dataTransfer.setData('DownloadURL', `${mime}:${String(f.name).replace(/[:\\/]/g, '_')}:${url}`);
+  e.dataTransfer.setData('text/uri-list', url); e.dataTransfer.setData('text/plain', f.name); e.dataTransfer.effectAllowed = 'copy';
+}, true);
 function previewMail(mailId, i) {
   const tok = encodeURIComponent(S.token), items = [];
   for (const m of S.mail.mails) for (const f of m.files || []) items.push({ name: f.name, type: f.type, size: f.size, kind: fileKind(f.name, f.type), url: mailFileUrl(m, f, tok, '&inline=1'), dl: mailFileUrl(m, f, tok), table: mailFileUrl(m, f, '' + tok, '&as=table'), mid: m.id, i: f.i });
@@ -1424,6 +1445,8 @@ function previewThread(t, n) { // attachments shown as chips in the list: open t
   mailViewer((t.atts || []).map(f => ({ name: f.name, type: f.type, size: f.size, kind: fileKind(f.name, f.type), url: mailFileUrl(f.mid, f, tok, '&inline=1'), dl: mailFileUrl(f.mid, f, tok), table: mailFileUrl(f.mid, f, '' + tok, '&as=table'), mid: f.mid, i: f.i })), n);
 }
 function previewLocal(files, idx) {
+  if (files[idx] && files[idx].big) return toast('This large file is sent as a download link, so it has no preview here');
+  idx = files.slice(0, idx).filter(f => !f.big).length; files = files.filter(f => !f.big);
   const items = files.map(f => { const bin = atob(f.b64), u8 = new Uint8Array(bin.length); for (let n = 0; n < bin.length; n++) u8[n] = bin.charCodeAt(n); const k0 = fileKind(f.filename, f.type), k = /\.(csv|tsv)$/i.test(f.filename) ? 'text' : k0, mime = k === 'pdf' ? 'application/pdf' : f.type || 'application/octet-stream'; const url = URL.createObjectURL(new Blob([u8], { type: k === 'text' ? 'text/plain' : mime })); return { name: f.filename, type: f.type, size: f.size, kind: k === 'sheet' ? 'other' : k, url, dl: url, local: true }; });
   mailViewer(items, idx, () => items.forEach(x => URL.revokeObjectURL(x.url)));
 }
@@ -1522,6 +1545,76 @@ function printHost(width, height) {
   return { w: fr.contentWindow, frame: fr, stub: false, close() { fr.remove(); } };
 }
 window.printHost = printHost;
+// ---------- print an email like a real email (Gmail style): a clean white page with the subject, then every message with who / when / to, the full body and its attachment list ----------
+let printingMail = false;
+// An email's own <style> rules must only touch that email's body, never the page around it (a mail with "div{font-size:30px}" would change every line of the print).
+// The rules are read with the browser's own CSS parser and every selector is prefixed with the body's class; <script>, <link> and <base> are dropped.
+function scopedHtml(html, cls) {
+  let doc; try { doc = new DOMParser().parseFromString(String(html || ''), 'text/html'); } catch { return ''; }
+  const scope = '.' + cls, walk = rules => [...rules].map(r => {
+    if (r.type === 1) { const sel = r.selectorText.split(',').map(x => { x = x.trim().replace(/^(html|body|:root)\b\s*/i, ''); return x ? scope + ' ' + x : scope; }).join(','); return `${sel}{${r.style.cssText}}`; }
+    if (r.type === 4) return `@media ${r.conditionText}{${walk(r.cssRules)}}`;
+    if (r.type === 5) return r.cssText; // @font-face
+    return ''; // @import, @page, @keyframes ... are not needed on paper
+  }).join('');
+  let css = ''; for (const st of doc.querySelectorAll('style')) { try { const sh = new CSSStyleSheet(); sh.replaceSync(st.textContent || ''); css += walk(sh.cssRules); } catch {} }
+  doc.querySelectorAll('style,script,link,base,meta,title,iframe,frame,object,embed,form').forEach(n => n.remove());
+  // nothing in a mail may run: no on...= handlers and no javascript: addresses (the print page lets its own Print / Close buttons run)
+  doc.body.querySelectorAll('*').forEach(n => { for (const at of [...n.attributes]) { if (/^on/i.test(at.name) || (/^(href|src|xlink:href|action|formaction|srcdoc)$/i.test(at.name) && /^\s*(javascript|vbscript):/i.test(at.value))) n.removeAttribute(at.name); } });
+  return (css ? `<style>${css}</style>` : '') + doc.body.innerHTML;
+}
+async function printThread(t, onlyMid) {
+  if (printingMail) return; printingMail = true; setTimeout(() => { printingMail = false; }, 6000); // never leave the button locked
+  try {
+    let ms = (S.mail.mails || []).filter(m => !onlyMid || m.id === onlyMid); if (!ms.length) { printingMail = false; return toast('Nothing to print', true); }
+    toast('Preparing to print…');
+    await Promise.all(ms.filter(m => m.hasHtml && !m.html).map(m => api(`/mailbox/${t.id}/html/${m.id}`).then(r => { m.html = r.html || ''; }).catch(() => {}))); // the original (formatted) body of every message, not only the ones that are open
+    const host = printHost(900, 800), w = host.w; if (!w || (w.closed && !host.frame)) throw new Error('print window blocked');
+    const acc = (S.mail.accounts || []).find(a => a.id === t.accountId), when = d => new Date(d).toLocaleString([], { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    const who = a => a ? (a.name && a.name !== a.email ? `${esc(a.name)} <span class="e">&lt;${esc(a.email)}&gt;</span>` : esc(a.email)) : '';
+    const list = l => (l || []).map(who).join(', ');
+    const one = m => {
+      const files = (m.files || []).filter(f => !f.inline);
+      return `<section class="m"><div class="mt"><div class="fr"><b>${m.dir === 'out' && m.by ? esc(m.by) + (m.from && m.from.email ? ` <span class="e">&lt;${esc(m.from.email)}&gt;</span>` : '') : who(m.from)}</b></div><div class="dt">${esc(when(m.date))}</div></div>
+        <div class="to">To: ${list(m.to) || 'me'}${m.cc && m.cc.length ? `<br>Cc: ${list(m.cc)}` : ''}${m.bcc && m.bcc.length ? `<br>Bcc: ${list(m.bcc)}` : ''}</div>
+        <div class="mb pm${String(m.id).replace(/\W/g, '')}">${m.html ? scopedHtml(m.html, 'pm' + String(m.id).replace(/\W/g, '')) : `<div style="white-space:pre-wrap;overflow-wrap:break-word">${esc(m.text || '')}</div>`}</div>
+        ${files.length ? `<div class="at"><b>${files.length} attachment${files.length > 1 ? 's' : ''}</b>${files.map(f => `<div>${esc(f.name)} <span class="e">(${fmtSize(f.size)})</span></div>`).join('')}</div>` : ''}</section>`;
+    };
+    const br = (typeof brandInfo === 'function' && brandInfo()) || {};
+    const bar = host.stub ? `<div class="bar"><span>${esc(t.subject || '')}</span><button onclick="window.print()">Print</button><button onclick="window.close()">Close</button></div>` : '';
+    const anyImg = ms.some(m => S.mail.img.has(m.id));
+    w.document.open();
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: ${anyImg ? 'https: http:' : ''}; style-src 'unsafe-inline'; font-src data:${host.stub ? "; script-src 'unsafe-inline'" : ''}"><title>${esc(t.subject || 'Email')}</title><style>
+      @page{margin:14mm 13mm}
+      html,body{margin:0;padding:0;background:#fff;color:#202124;font:13px/1.55 Arial,Helvetica,sans-serif}
+      .pg{padding:0 4px}
+      .bar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:8px 16px;background:#202124;color:#fff;font:14px Arial,sans-serif}.bar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .bar button{border:0;border-radius:4px;padding:7px 16px;font-weight:700;cursor:pointer;background:#f1f3f4;color:#202124}.bar button:first-of-type{background:#1a73e8;color:#fff}
+      @media print{.bar{display:none!important}}
+      @media screen{body{background:#eee}.pg{max-width:860px;margin:16px auto;background:#fff;padding:26px 30px}}
+      .hd{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid #000;padding-bottom:8px;margin-bottom:12px}
+      .hd .lg img{display:block;max-height:64px;max-width:240px}.hd .lg b{font:700 18px Arial,sans-serif!important;color:#202124!important}
+      .hd .ow{font:700 13px Arial,sans-serif!important;color:#000!important;text-align:right}
+      h1.sj{margin:0 0 8px!important;padding-bottom:4px;border-bottom:1px solid #bdc1c6;font:700 17px/1.3 Arial,sans-serif!important;color:#000!important}
+      .m{padding:6px 0 12px}.m+.m{border-top:1px solid #bdc1c6;padding-top:12px}
+      .mt{display:flex;justify-content:space-between;gap:16px;align-items:baseline;break-after:avoid;page-break-after:avoid}
+      .fr,.mt b{font:700 12.5px Arial,sans-serif!important;color:#000!important}.e{font-weight:400!important;color:#000!important}
+      .dt{white-space:nowrap;font:12.5px Arial,sans-serif!important;color:#000!important}
+      .to{margin:0 0 10px;font:12px/1.4 Arial,sans-serif!important;color:#000!important}
+      .mb{overflow-wrap:break-word;word-break:break-word}.mb img{max-width:100%!important;height:auto!important}.mb table{max-width:100%}
+      .mb blockquote{margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex}
+      .at{margin-top:12px;border-top:1px solid #dadce0;padding-top:8px;font:12px/1.6 Arial,sans-serif!important;color:#000!important;break-inside:avoid}.at b{display:block;margin-bottom:2px}
+    </style></head><body>${bar}<div class="pg">
+      <div class="hd"><div class="lg">${br.image ? `<img src="${esc(br.image)}" alt="">` : `<b>${esc(br.name || (acc && (acc.label || acc.user)) || 'Mail')}</b>`}</div><div class="ow">${esc((acc && (acc.fromName || '')) || '')}${acc && acc.user ? ` &lt;${esc(acc.user)}&gt;` : ''}</div></div>
+      <h1 class="sj">${esc(t.subject || '(no subject)')}</h1>
+      ${ms.map(one).join('')}</div></body></html>`);
+    w.document.close();
+    if (host.stub) { printingMail = false; return; } // the installed app shows the page in its own overlay with Print / Close
+    await Promise.all([...(w.document.images || [])].map(i => i.decode ? i.decode().catch(() => {}) : 0));
+    w.addEventListener('afterprint', () => { printingMail = false; host.close(); });
+    setTimeout(() => { try { w.focus(); w.print(); } catch { printingMail = false; } }, 200);
+  } catch (e) { printingMail = false; toast(e.message || 'Could not print', true); }
+}
 async function printPdf(doc, it, opt) {
   opt = opt || { pages: Array.from({ length: doc.numPages }, (_, i) => i + 1), duplex: 0, fit: 'fit' };
   if (printing) return; printing = true;
@@ -1648,11 +1741,29 @@ function mailViewer(items, at, onClose) {
   }
   draw();
 }
-// read dropped / picked files for sending (max 10 files, 15 MB each — the server keeps the same limits)
+// read dropped / picked files for sending (files over 15 MB are uploaded to the desk and sent as a download link)
 async function mailTakeFiles(fl) {
-  const all = [...fl], ok = all.filter(f => f.size <= 15e6 && f.size > 0);
-  if (ok.length < all.length) toast('Files over 15 MB (or empty) were skipped', true);
-  return readFiles(ok);
+  const every = [...fl], all = every.filter(f => f.size > 0), small = all.filter(f => f.size <= 15e6), big = all.filter(f => f.size > 15e6);
+  if (all.length < every.length) toast('Empty files were skipped', true);
+  const out = await readFiles(small);
+  for (const f of big) { try { out.push(await bigUpload(f)); } catch (e) { toast(`${f.name}: ${e.message}`, true); } }
+  return out;
+}
+// a file over 15 MB is uploaded to the desk (streamed, any size) and goes out in the mail as a download link, because mail servers refuse big attachments
+function bigUpload(file) {
+  return new Promise((ok, fail) => {
+    S.mail.up = (S.mail.up || 0) + 1;
+    let bar = document.getElementById('bigprog');
+    if (!bar) { bar = document.createElement('div'); bar.id = 'bigprog'; bar.style.cssText = 'position:fixed;left:16px;bottom:16px;z-index:99999;background:rgba(17,24,39,.92);color:#fff;padding:10px 14px;border-radius:12px;font:13px system-ui;max-width:380px;box-shadow:0 8px 30px rgba(0,0,0,.3)'; document.body.appendChild(bar); }
+    const row = document.createElement('div'); row.style.margin = '2px 0'; bar.appendChild(row); row.textContent = `Uploading ${file.name}… 0%`;
+    const done = () => { S.mail.up = Math.max(0, (S.mail.up || 1) - 1); row.remove(); if (!bar.children.length) bar.remove(); };
+    const x = new XMLHttpRequest(); x.open('POST', `/api/mailbox/bigfile?name=${encodeURIComponent(file.name)}&type=${encodeURIComponent(file.type || '')}`);
+    x.setRequestHeader('Authorization', 'Bearer ' + S.token); x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = e => { if (e.lengthComputable) row.textContent = `Uploading ${file.name}… ${Math.round(e.loaded / e.total * 100)}% (${fmtSize(e.loaded)} of ${fmtSize(e.total)})`; };
+    x.onload = () => { done(); let r = {}; try { r = JSON.parse(x.responseText); } catch {} if (x.status >= 200 && x.status < 300 && r.id) { toast(r.local ? `${file.name} uploaded — but the desk address is local, so people outside your network cannot open the link` : `${file.name} (${fmtSize(r.size)}) uploaded — it goes out as a download link`, !!r.local); ok({ big: true, id: r.id, filename: r.name, type: r.type, size: r.size, url: r.url }); } else if (x.status === 401) { logout(); fail(new Error('Session expired')); } else fail(new Error(r.error || (x.status === 413 ? 'Refused by the web server in front of the desk (increase its upload limit)' : 'Upload failed (' + x.status + ')'))); };
+    x.onerror = () => { done(); fail(new Error('Upload failed (connection lost)')); }; x.onabort = x.onerror;
+    x.send(file);
+  });
 }
 // drag & drop files onto an element
 function mailDropZone(el, onFiles) {
@@ -1970,3 +2081,32 @@ NAVSNAP.mail = {
     gmRender();
   }
 };
+
+
+// Bulk: save the PDF of every selected mail as ONE zip, each PDF named by the PO number written INSIDE it (411147.pdf ...).
+// Only ONE window opens (the Save-as window for the zip). In Chrome / Edge it opens in the folder you used last time
+// (remembered by the browser under the id "wd-po-pdfs"). In the installed app the Windows Save window is the single window.
+async function bulkPoPdfs(ids, btn) {
+  if (!ids.length) return;
+  const old = btn && btn.innerHTML, done = () => { if (btn) { btn.disabled = false; btn.innerHTML = old; } };
+  const inApp = !!(window.DL && window.DL.inApp);
+  // Chrome / Edge: the Save-as window must open straight from the click, before any waiting
+  let fh = null;
+  if (!inApp && typeof window.showSaveFilePicker === 'function' && window.isSecureContext) {
+    try { fh = await window.showSaveFilePicker({ id: 'wd-po-pdfs', suggestedName: 'PO PDFs.zip', startIn: 'downloads', types: [{ description: 'ZIP file', accept: { 'application/zip': ['.zip'] } }] }); }
+    catch (e) { if (e && e.name === 'AbortError') return; fh = null; }
+  }
+  if (btn) { btn.disabled = true; btn.textContent = 'Reading PDFs…'; }
+  try {
+    const resp = await fetch('/api/mailbox/po-pdfs-zip', { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+    if (!resp.ok) { const j = await resp.json().catch(() => ({})); return toast(j.error || 'Could not prepare the PDFs', true); }
+    const blob = await resp.blob(); if (!blob.size) return toast('The zip arrived empty. Please try again.', true);
+    if (fh) {
+      const w = await fh.createWritable(); try { await w.write(blob); await w.close(); } catch (e) { try { await w.abort(); } catch {} throw e; }
+      return toast(`PO PDFs saved to “${fh.name}” — unzip it to get the files, each named by PO`);
+    }
+    const url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = 'PO PDFs.zip'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 120000);
+    toast('One zip with all PDFs, each named by PO — unzip it to get the files');
+  } catch (e) { toast(e.message, true); }
+  finally { done(); }
+}

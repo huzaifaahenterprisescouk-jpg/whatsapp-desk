@@ -191,7 +191,11 @@ const dcWSave = m => { try { localStorage.setItem('dc_widths', JSON.stringify(m)
 // A sheet column is known by its heading, ignoring capitals, spaces and punctuation: "BRANCH LOCATION/ ADDRESS" and "Branch Location / Address" are ONE column, and a DC of
 // another company's sheet that spells it differently still fills the same column (before, each spelling made its own column and the rows of the other spelling stayed blank).
 const dcNk = s => String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9]+/g, '');
-const dcSheetVal = (r, k) => { const want = dcNk(String(k).replace(/^d:/, '')); if (!want) return ''; for (const x of (r.sheet || r.details || [])) if (dcNk(x[0]) === want && String(x[1] == null ? '' : x[1]).trim()) return String(x[1]); return ''; };
+const dcSheetVal = (r, k) => { const want = dcNk(String(k).replace(/^d:/, '')); if (!want) return ''; for (const x of (r.sheet || r.details || [])) if (dcNk(x[0]) === want && String(x[1] == null ? '' : x[1]).trim()) return String(x[1]);
+  // a DC that came from the ERP has no sheet row: its branch code / address fill the sheet's branch columns
+  if (/address|location/.test(want) && r.address) return String(r.address);
+  if (/^(brno|branchno|branchcode|brcode|branchnumber|brnumber|branch)/.test(want) && !/address|location|name/.test(want) && r.branch) return String(r.branch);
+  return ''; };
 function dcColumns(rs) {
   const sheet = [], seen = new Set();
   for (const k of S.findCols || []) if (k && !seen.has(dcNk(k)) && !DC_NO_RE.test(k.trim())) { seen.add(dcNk(k)); sheet.push(['d:' + k, k]); } // every column of the sheet, in sheet order
@@ -205,7 +209,7 @@ function dcColumns(rs) {
 function dcExportCols() {
   if (!dcSaved() && !dcOrdSaved() && !Object.keys(dcWSaved()).length) return null;
   const CC = dcColumns(S.findRes || []), keys = CC.shown.map(c => c[0]);
-  for (const k of CC.on) if (!keys.includes(k)) keys.push(k);
+  for (const k of CC.on) if (!keys.includes(k) && k !== 'erpinv' && k !== 'erpdc') keys.push(k);
   return keys.map(k => [k, CC.widths[k] || 0]);
 }
 const dcColName = k => (DC_BASE.find(c => c[0] === k) || [0, String(k).replace(/^d:/, '')])[1];
@@ -225,7 +229,7 @@ function dcCellVal(r, k) {
     case 'dcno': return dcNoOf(r); case 'po': return r.po || ''; case 'pr': return r.pr || ''; case 'cn': return pcMany(r) ? r.parcels.map(p => p.cn + (p.courier ? ' (' + p.courier + ')' : '')).join(', ') : (r.cn || '');
     case 'parcelCount': return r.parcelCount || '';
     case 'company': return r.organization || r.company || ''; case 'customer': return r.customer || ''; case 'courier': return pcMany(r) ? [...new Set(r.parcels.map(p => p.courier).filter(Boolean))].join(' + ') || r.courier || '' : (r.courier || '');
-    case 'date': return r.day || r.updated || ''; case 'billing': return r.billed ? 'Billed in ERP' : 'Non billed'; case 'status': return r.status || ''; case 'dispatch': return DC_DL[r.cls] || '';
+    case 'date': return r.day || r.updated || ''; case 'billing': return r.billed ? 'Billed in ERP' : 'Non billed'; case 'erpinv': return r.erp ? r.erp.invoices.join(', ') : ''; case 'erpdc': return r.erp ? r.erp.dcs.join(', ') : ''; case 'status': return r.status || ''; case 'dispatch': return DC_DL[r.cls] || '';
     default: return dcSheetVal(r, k);
   }
 }
@@ -282,6 +286,7 @@ function drawFind() {
       : k === 'parcelCount' ? `<td class="c" style="text-align:center">${r.parcelCount ? '📦 ' + esc(r.parcelCount) : '—'}</td>`
       : k === 'company' ? `<td>${esc(r.organization || r.company || '—')}</td>` : k === 'customer' ? `<td>${esc(r.customer || '—')}</td>` : k === 'courier' ? `<td style="white-space:nowrap">${courierCell(r)}</td>`
       : k === 'date' ? `<td style="white-space:nowrap">${esc(r.day || r.updated || '—')}</td>` : k === 'dispatch' ? `<td>${clsPill}</td>` : k === 'billing' ? `<td>${billPill}</td>` : k === 'status' ? `<td>${cl ? pill(esc(r.status || cl[0]), cl[2]) : orderPill(r.status)}</td>`
+      : k === 'erpinv' || k === 'erpdc' ? `<td style="white-space:nowrap;font-weight:600">${esc(dcCellVal(r, k) || '—')}</td>`
       : (() => { const v = dcSheetVal(r, k); return /^https?:\/\/\S+$/i.test(v) ? `<td><a href="${esc(v)}" target="_blank" rel="noopener" style="color:var(--brand);font-weight:600">Open link</a></td>` : `<td>${esc(v || '—')}</td>`; })();
     const cap0 = r.edit && r.edit.can;
     return `<tr class="dc-row ${S.dcSel.has(dcKey(r)) ? 'picked' : ''}" data-r="${i}" style="cursor:pointer" title="Click to see the full details">

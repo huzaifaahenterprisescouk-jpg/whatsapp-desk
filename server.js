@@ -17,6 +17,7 @@ const retail = require('./lib/retail');
 const qbo = require('./lib/qbo');
 const woo = require('./lib/woo');
 const erp = require('./lib/erp');
+const erpdocs = require('./lib/erpdocs');
 const reports = require('./lib/reports');
 const daily = require('./lib/daily');
 const social = require('./lib/social');
@@ -78,7 +79,7 @@ function auth(req, url) {
   if (sign(body) !== p[3] || +p[1] < Date.now()) return null;
   const a = bot.agentById(p[0]); return a && a.pwd && auth0.pwTag(a) === p[2] ? a : null;
 }
-const pub = a => ({ id: a.id, name: a.name, role: a.role, color: a.color, active: a.active, phone: a.phone || '', email: a.email || '', title: a.title || '', retailAccess: !retail.scopeOf(a) || retail.scopeOf(a).length > 0, retailRegions: retail.scopeOf(a) || [], chequeAccess: (() => { try { const r = require('./lib/cheques').accessOf(a); return !!r.on; } catch { return false; } })() });
+const pub = a => ({ navAllow: Array.isArray(a.navAllow) ? a.navAllow : null, id: a.id, name: a.name, role: a.role, color: a.color, active: a.active, phone: a.phone || '', email: a.email || '', title: a.title || '', retailAccess: !retail.scopeOf(a) || retail.scopeOf(a).length > 0, retailRegions: retail.scopeOf(a) || [], chequeAccess: (() => { try { const r = require('./lib/cheques').accessOf(a); return !!r.on; } catch { return false; } })() });
 const publicSettings = () => db.settings;
 // Order sheets are private to the team member who looks after that company (Organizations -> main person or backup). Admin sees everything.
 function orderGate(u) {
@@ -130,7 +131,7 @@ const canSeeConv = (u, c) => {
   return ownOnly() ? false : !c.retailId;
 };
 wapost.bus.on('status', () => { const d = `data: ${JSON.stringify({ type: 'wapost', status: wapost.status() })}\n\n`; for (const c of clients) if (c.me && c.me.role === 'admin') c.write(d); });
-bot.bus.on('event', e => { const data = `data: ${JSON.stringify(e)}\n\n`; for (const c of clients) { if (e.type === 'mailfail' && !(c.me && c.me.id === e.agentId)) continue; if (e.type === 'mail' && !(c.me && (c.me.role === 'admin' || c.me.id === e.thread.agentId || inbox.fullAccess(e.thread.accountId, c.me.id)))) continue; if (e.type === 'mail') { c.write(`data: ${JSON.stringify({ ...e, thread: inbox.forViewer(e.thread, c.me) })}\n\n`); continue; } if (e.type === 'webcall' && e.call.agentId && !(c.me && (c.me.role === 'admin' || c.me.id === e.call.agentId))) continue; const cv = e.type === 'conversation' ? e.conversation : e.type === 'message' && e.message ? db.conversations[e.message.phone] : e.type === 'messages-deleted' ? db.conversations[e.phone] : e.type === 'call' || e.type === 'webcall' ? db.conversations[e.call.phone] : null; if (cv && !canSeeConv(c.me, cv)) { if (e.type === 'conversation') c.write(`data: ${JSON.stringify({ type: 'conversation-removed', phone: cv.phone })}\n\n`); continue; } c.write(data); } });
+bot.bus.on('event', e => { const data = `data: ${JSON.stringify(e)}\n\n`; for (const c of clients) { if (e.type === 'mailfail' && !(c.me && c.me.id === e.agentId)) continue; if (e.type === 'mail' && !(c.me && (c.me.role === 'admin' || c.me.id === e.thread.agentId || inbox.fullAccess(e.thread.accountId, c.me.id)) && !inbox.hiddenFrom(e.thread, c.me))) continue; if (e.type === 'mail') { c.write(`data: ${JSON.stringify({ ...e, thread: inbox.forViewer(e.thread, c.me) })}\n\n`); continue; } if (e.type === 'webcall' && e.call.agentId && !(c.me && (c.me.role === 'admin' || c.me.id === e.call.agentId))) continue; const cv = e.type === 'conversation' ? e.conversation : e.type === 'message' && e.message ? db.conversations[e.message.phone] : e.type === 'messages-deleted' ? db.conversations[e.phone] : e.type === 'call' || e.type === 'webcall' ? db.conversations[e.call.phone] : null; if (cv && !canSeeConv(c.me, cv)) { if (e.type === 'conversation') c.write(`data: ${JSON.stringify({ type: 'conversation-removed', phone: cv.phone })}\n\n`); continue; } c.write(data); } });
 // everything the Settings → WhatsApp card needs: which connection is in use, whether Cloud API keys exist, linked-phone state
 const waStatus = () => ({ ...link.status(), mode: wa.mode(), cloud: wa.mode() === 'cloud', live: wa.connected(), apiKeys: wa.hasApiKeys(), apiOn: wa.apiOn(), callsApi: wa.callsOn() });
 link.bus.on('status', () => {
@@ -183,7 +184,7 @@ async function api(req, res, url) {
   }
   if (p === '/api/bootstrap' && m === 'GET') {
     return json(res, 200, {
-      me: { ...pub(me), username: me.username, hiddenNav: me.hiddenNav || [] }, ownOnly: !admin && ownOnly(), live: wa.connected(), mode: wa.mode(), callsApi: wa.callsOn(), webhookPath: '/webhook', verifyToken: admin ? cfg.verifyToken : undefined,
+      me: { ...pub(me), username: me.username, hiddenNav: me.hiddenNav || [], navAllow: Array.isArray(me.navAllow) ? me.navAllow : null }, erpDocs: (() => { try { return !!require('./lib/erplink').view().hasPass; } catch { return false; } })(), ownOnly: !admin && ownOnly(), live: wa.connected(), mode: wa.mode(), callsApi: wa.callsOn(), webhookPath: '/webhook', verifyToken: admin ? cfg.verifyToken : undefined,
       agents: db.agents.map(a => ({ ...pub(a), ...(admin ? { username: a.username } : {}), load: Object.values(db.conversations).filter(c => c.agentId === a.id && c.status === 'assigned').length })),
       organizations: db.organizations, settings: publicSettings(),
       conversations: Object.values(db.conversations).filter(c => canSeeConv(me, c)).sort((a, b) => b.updatedAt - a.updatedAt),
@@ -529,7 +530,7 @@ async function api(req, res, url) {
       if (p === '/api/cheques/bulk' && m === 'POST') { const b = await readJson(req); return json(res, 200, C.bulk(b.ids, b.patch, me, !!b.del)); }
       if (p === '/api/cheques/access' && m === 'PUT') { if (!need()) return; const r = C.setAccess(await readJson(req)); const d = `data: ${JSON.stringify({ type: 'access' })}\n\n`; for (const c of clients) c.write(d); return json(res, 200, r); }
       if (p === '/api/cheques/settings' && m === 'PUT') { if (!need()) return; return json(res, 200, C.setSettings(await readJson(req))); }
-      if (p === '/api/cheques/scan' && m === 'POST') { if (!need()) return; const b = await readJson(req); return json(res, 200, await C.scanAll(!!b.force)); }
+      if (p === '/api/cheques/scan' && m === 'POST') { if (!need()) return; const b = await readJson(req); return json(res, 200, await C.scanAll(!!b.force, b.mode)); }
       if ((cm = p.match(/^\/api\/cheques\/(\w+)\/retry$/)) && m === 'POST') { if (!need()) return; return json(res, 200, { found: await C.retry(cm[1]) }); }
       if ((cm = p.match(/^\/api\/cheques\/(\w+)$/))) {
         if (m === 'GET') return json(res, 200, C.get(cm[1], me));
@@ -589,6 +590,7 @@ async function api(req, res, url) {
       if (b.phone !== undefined) a.phone = cleanPhone(b.phone);
       if (b.email !== undefined) { const em = String(b.email).trim().toLowerCase(); if (em && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return json(res, 400, { error: 'Enter a valid email address' }); a.email = em; }
       if (b.title !== undefined) a.title = String(b.title).trim().slice(0, 60);
+      if (admin && b.navAllow !== undefined) a.navAllow = Array.isArray(b.navAllow) ? [...new Set(b.navAllow.filter(x => typeof x === 'string' && /^[a-z]{2,20}$/.test(x)))].slice(0, 60) : null;   // sections this team member may use (null = the standard set)
       if (admin && b.retailRegions !== undefined) a.retailRegions = retail.cleanCodes(b.retailRegions); // only the administrator decides which retail regions a person sees
       if (admin) { if (b.name) a.name = b.name; if (b.role) a.role = b.role === 'admin' ? 'admin' : 'agent'; }
       if (b.username !== undefined && admin) { const un = auth0.normUser(b.username); if (!auth0.validUser(un)) return json(res, 400, { error: 'Username: 3–32 letters, numbers, dot, dash or underscore' }); const other = auth0.byUsername(un); if (other && other !== a) return json(res, 400, { error: 'That username is already taken' }); a.username = un; }
@@ -760,7 +762,30 @@ async function api(req, res, url) {
     } catch (e) { return json(res, 400, { error: e.message }); }
   }
 
+  if (p.startsWith('/api/erplink') || p.startsWith('/api/erpquotes') || p.startsWith('/api/erpdoc')) {   // ERP link: login, quotations, letterhead import
+    const link = require('./lib/erplink'), fail = (e, c = 400) => json(res, c, { error: e.message });
+    try {
+      if (p === '/api/erpquotes' && m === 'GET') return json(res, 200, { quotes: link.listQuotes(), ...link.view() });
+      let mq = /^\/api\/erpquotes\/([\d:]+)\.pdf$/.exec(p);
+      if (mq && m === 'GET') { const r = await link.pdf(mq[1]), dl = url.searchParams.get('download') === '1'; res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': r.buf.length, 'Content-Disposition': `${dl ? 'attachment' : 'inline'}; filename="${r.name}"`, 'Cache-Control': 'no-store' }); return res.end(r.buf); }
+      mq = /^\/api\/erpquotes\/([\d:]+)$/.exec(p); if (mq && m === 'GET') { const q = link.getQuote(mq[1]); return q ? json(res, 200, q) : json(res, 404, { error: 'Not found' }); }
+      mq = /^\/api\/erpquotes\/([\d:]+)\/mail$/.exec(p); if (mq && m === 'POST') { const b = await readJson(req); return json(res, 200, await link.mail(mq[1], { ...b, by: me.name })); }
+      let md = /^\/api\/erpdoc\/([^/]+)\/(bill|dc)\.pdf$/.exec(p);
+      if (md && m === 'GET') { const r = await link.erpDoc(decodeURIComponent(md[1]), md[2]); res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': r.buf.length, 'Content-Disposition': `inline; filename="${r.name}"`, 'Cache-Control': 'no-store' }); return res.end(r.buf); }
+      if (p === '/api/erpquotes/refresh' && m === 'POST') { await readJson(req); return json(res, 200, { ...(await link.refreshQuotes()), ...link.view() }); }
+      if (!need()) return;
+      if (p === '/api/erplink' && m === 'GET') return json(res, 200, link.view());
+      if (p === '/api/erplink' && m === 'PUT') return json(res, 200, link.save(await readJson(req)));
+      if (p === '/api/erplink/test' && m === 'POST') { await readJson(req); return json(res, 200, await link.test()); }
+      if (p === '/api/erplink/letterheads' && m === 'POST') { const b = await readJson(req); return json(res, 200, await link.importLetterheads(Array.isArray(b.ids) ? b.ids : null)); }
+      if (p === '/api/erplink/track' && m === 'POST') { await readJson(req); return json(res, 200, link.trackInvoices()); }
+    } catch (e) { return fail(e); }
+  }
   // DC items sync (administrator): the sheets / ERP that hold the items of all DCs, read automatically
+  if (p === '/api/erpmap') {   // ERP customers <-> desk companies
+    if (!need()) return; const erpmap = require('./lib/erpmap');
+    try { if (m === 'GET') return json(res, 200, erpmap.view()); if (m === 'PUT') return json(res, 200, erpmap.save(await readJson(req))); } catch (e) { return json(res, 400, { error: e.message }); }
+  }
   if (p.startsWith('/api/itemsync')) {
     if (!need()) return; const fail = (e, c = 400) => json(res, c, { error: e.message });
     try {
@@ -785,6 +810,10 @@ async function api(req, res, url) {
   // ERP integrations (administrator): pull from an ERP, let it push orders, tell it about status changes
   if (p.startsWith('/api/integrations/')) {
     if (!need()) return; const fail = (e, c = 400) => json(res, c, { error: e.message });
+    if (p === '/api/integrations/erpdocs' && m === 'GET') return json(res, 200, erpdocs.view());
+    if (p === '/api/integrations/erpdocs' && m === 'PUT') { try { return json(res, 200, erpdocs.save(await readJson(req))); } catch (e) { return fail(e); } }
+    if (p === '/api/integrations/erpdocs/test' && m === 'POST') { try { return json(res, 200, await erpdocs.test(await readJson(req))); } catch (e) { return fail(e); } }
+    if (p === '/api/integrations/erpdocs/sync' && m === 'POST') { try { await readJson(req); return json(res, 200, await erpdocs.sync()); } catch (e) { return fail(e); } }
     if (p === '/api/integrations/erp' && m === 'GET') return json(res, 200, { ...erp.overview(), pushUrl: `${(req.headers['x-forwarded-proto'] || 'http').split(',')[0]}://${req.headers['x-forwarded-host'] || req.headers.host}/api/erp/push` });
     if (p === '/api/integrations/erp' && m === 'POST') { try { return json(res, 200, erp.view(erp.save(null, await readJson(req)))); } catch (e) { return fail(e); } }
     if ((mt = p.match(/^\/api\/integrations\/erp\/([\w-]+)(?:\/(test|sync))?$/))) {
@@ -911,6 +940,35 @@ async function api(req, res, url) {
       for (const { p, r } of social.flowAll(url.searchParams.get('style') || '')) for (const x of r.prompts) rows.push([p.id, p.name, x.title, x.aspect, x.seconds, x.where, x.prompt, r.voiceover, r.caption].map(q).join(','));
       res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="flow-ai-prompts.csv"', 'Cache-Control': 'no-store' }); return res.end('\ufeff' + rows.join('\r\n'));
     }
+    if (sub === '/free' && m === 'GET') return json(res, 200, require('./lib/freebudget').status());
+    if (sub === '/free' && m === 'PUT') { try { return json(res, 200, require('./lib/freebudget').setConfig(await readJson(req))); } catch (e) { return E(e); } }
+    if (sub === '/repos' && m === 'GET') return json(res, 200, { repos: require('./lib/repotools').list() });
+    if (sub === '/repos' && m === 'POST') { try { const b = await readJson(req); const r = await require('./lib/repotools').add(b.url, { provider: ['gemini', 'anthropic'].includes(b.provider) ? b.provider : undefined }); return json(res, 200, { repo: r, repos: require('./lib/repotools').list() }); } catch (e) { return E(e); } }
+    if (sub === '/repos' && m === 'DELETE') { try { return json(res, 200, { repos: require('./lib/repotools').remove(String(url.searchParams.get('id') || '')) }); } catch (e) { return E(e); } }
+    if (sub.startsWith('/anime')) { // anime series: one episode a day, promotes a product, posts at each platform's best time
+      const an = require('./lib/animeseries'), asub = sub.slice('/anime'.length); let am;
+      if (asub === '' && m === 'GET') return json(res, 200, an.status());
+      if (asub === '' && m === 'PUT') { try { return json(res, 200, an.setConfig(await readJson(req))); } catch (e) { return E(e); } }
+      if (asub === '/key' && m === 'PUT') { try { const b = await readJson(req); if (!String(b.key || '').trim()) throw new Error('Paste the key first.'); require('./lib/ai').setKey(b.provider, b.key); return json(res, 200, an.status()); } catch (e) { return E(e); } }
+      if (asub === '/series' && m === 'POST') { try { const b = await readJson(req); await an.createSeries({ reset: !!b.reset }); return json(res, 200, an.status()); } catch (e) { return E(e); } }
+      if (asub === '/run' && m === 'POST') { try { await readJson(req); await an.runNow(); return json(res, 200, an.status()); } catch (e) { return E(e); } }
+      if (asub === '/times' && m === 'POST') { try { await readJson(req); return json(res, 200, await an.suggestTimes()); } catch (e) { return E(e); } }
+      if ((am = asub.match(/^\/done\/([a-z0-9_-]+)$/)) && m === 'POST') { try { await readJson(req); return json(res, 200, an.markDone(am[1])); } catch (e) { return E(e); } }
+      if ((am = asub.match(/^\/post\/([a-z0-9_-]+)$/)) && m === 'POST') { try { await readJson(req); return json(res, 200, await an.postNow(am[1])); } catch (e) { return E(e); } }
+      if ((am = asub.match(/^\/video\/([\w.-]+\.mp4)$/)) && m === 'GET') { const f = an.filePath(am[1]); if (!f) return json(res, 404, { error: 'Not found' }); const st = require('fs').statSync(f); res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': st.size, 'Content-Disposition': `${url.searchParams.get('dl') ? 'attachment' : 'inline'}; filename="${am[1]}"`, 'Cache-Control': 'no-store' }); return require('fs').createReadStream(f).pipe(res); }
+      return json(res, 404, { error: 'Not found' });
+    }
+    if (sub.startsWith('/trend')) { // trending auto-videos: country + city once, the desk makes and posts the videos by itself
+      const tv = require('./lib/trendvideo'), tsub = sub.slice('/trend'.length);
+      if (tsub === '' && m === 'GET') return json(res, 200, { ...tv.status(), history: tv.history() });
+      if (tsub === '' && m === 'PUT') { try { return json(res, 200, tv.setConfig(await readJson(req))); } catch (e) { return E(e); } }
+      if (tsub === '/topics' && m === 'GET') { try { return json(res, 200, { topics: await tv.trends(url.searchParams.get('country') || '') }); } catch (e) { return E(e); } }
+      if (tsub === '/run' && m === 'POST') { try { const b = await readJson(req); return json(res, 200, { done: await tv.runNow(Math.min(3, Math.max(1, +b.n || 1))), ...tv.status(), history: tv.history() }); } catch (e) { return E(e); } }
+      if (tsub === '/audio' && m === 'POST') { let buf; try { buf = await readBody(req, 26e6); } catch { return json(res, 413, { error: 'The audio file must be under 25 MB.' }); } try { return json(res, 200, tv.audioSave(buf, url.searchParams.get('name'))); } catch (e) { return E(e); } }
+      let am; if ((am = tsub.match(/^\/audio\/([a-z0-9]+)$/)) && m === 'DELETE') { try { return json(res, 200, tv.audioDelete(am[1])); } catch (e) { return E(e); } }
+      if ((am = tsub.match(/^\/audio\/([a-z0-9]+)$/)) && m === 'GET') { const f = tv.audioPath(am[1]); if (!f) return json(res, 404, { error: 'Not found' }); res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store' }); return res.end(require('fs').readFileSync(f)); }
+      return json(res, 404, { error: 'Not found' });
+    }
     if (sub === '/upload' && m === 'POST') { // a picture or video for a post: raw file in the body, goes to the shop's Media Library
       let buf; try { buf = await readBody(req, 150e6); } catch { return json(res, 413, { error: 'That file is too large (150 MB at most)' }); }
       if (!buf.length) return json(res, 400, { error: 'The file is empty' });
@@ -1019,7 +1077,7 @@ async function api(req, res, url) {
   if (p === '/api/mailbox/drafts' && m === 'POST') { const b = await readJson(req); return json(res, 200, inbox.saveDraft(me, { ...b, to: lst(b.to), cc: lst(b.cc), bcc: lst(b.bcc) })); }
   if ((mt = p.match(/^\/api\/mailbox\/drafts\/(\w+)$/)) && m === 'DELETE') { inbox.removeDraft(me, mt[1]); return json(res, 200, { ok: true }); }
   if (p === '/api/mailbox/scheduled' && m === 'GET') return json(res, 200, { scheduled: inbox.scheduled(me) });
-  if (p === '/api/mailbox/scheduled' && m === 'POST') { const b = await readJson(req, 40e6); try { const r = inbox.schedule(me, { ...b, to: lst(b.to), cc: lst(b.cc), bcc: lst(b.bcc) }); return json(res, 200, { id: r.id }); } catch (e) { return json(res, 400, { error: e.message }); } }
+  if (p === '/api/mailbox/scheduled' && m === 'POST') { const b = await readJson(req, 90e6); try { const r = inbox.schedule(me, { ...b, to: lst(b.to), cc: lst(b.cc), bcc: lst(b.bcc) }); return json(res, 200, { id: r.id }); } catch (e) { return json(res, 400, { error: e.message }); } }
   if ((mt = p.match(/^\/api\/mailbox\/scheduled\/(\w+)$/)) && m === 'DELETE') { inbox.cancelScheduled(me, mt[1]); return json(res, 200, { ok: true }); }
   if (p === '/api/mailbox/internal' && m === 'GET') { if (!need()) return; return json(res, 200, { internal: inbox.internal() }); }
   if (p === '/api/mailbox/internal' && m === 'PUT') { if (!need()) return; const b = await readJson(req); return json(res, 200, { internal: inbox.setInternal(b.internal) }); }
@@ -1044,12 +1102,31 @@ async function api(req, res, url) {
   if (p === '/api/mailbox/labels' && m === 'DELETE') { try { const b = await readJson(req); return json(res, 200, { ok: true, ...(await inbox.deleteLabel(me, b.name)) }); } catch (e) { return json(res, 400, { error: e.message }); } }
   if (p === '/api/mailbox/sync' && m === 'POST') { if (!need()) return; try { return json(res, 200, await inbox.sync()); } catch (e) { return json(res, 400, { error: e.message }); } }
   if (p === '/api/mailbox/search' && m === 'GET') { try { return json(res, 200, await inbox.remoteSearch(me, url.searchParams.get('q') || '', url.searchParams.get('acc') || '', url.searchParams.get('mode') || 'gmail')); } catch (e) { return json(res, 200, { ids: null, error: e.message }); } }
-  if (p === '/api/mailbox' && m === 'GET') return json(res, 200, { threads: inbox.list(me, url.searchParams.get('all') === '1'), accounts: inbox.accounts().map(a => ({ id: a.id, label: a.label, user: a.user, backLeft: a.backLeft, backTotal: a.backTotal, backDone: a.backDone, loadAll: a.loadAll })), labels: inbox.labelsFor(me), perms: inbox.perms(), defaultAccount: me.mailDefault || '' });
+  if (p === '/api/mailbox' && m === 'GET') return json(res, 200, { threads: inbox.list(me, url.searchParams.get('all') === '1'), accounts: inbox.accountsFor(me).map(a => ({ id: a.id, label: a.label, user: a.user, backLeft: a.backLeft, backTotal: a.backTotal, backDone: a.backDone, loadAll: a.loadAll })), labels: inbox.labelsFor(me), perms: inbox.perms(), defaultAccount: me.mailDefault || '' });
   if (p === '/api/mailbox/archive' && m === 'GET') { try { return json(res, 200, inbox.archSearch(me, url.searchParams.get('q') || '')); } catch (e) { return json(res, 400, { error: e.message }); } }
   if ((mt = p.match(/^\/api\/mailbox\/archive\/(\w+)\/restore$/)) && m === 'POST') { try { return json(res, 200, { ok: true, thread: inbox.restore(mt[1], me) }); } catch (e) { return json(res, 400, { error: e.message }); } }
+  if (p === '/api/mailbox/bigfile' && m === 'POST') {   // a large file for a mail: streamed to disk, answered with its download link
+    try {
+      const proto = String(req.headers['x-forwarded-proto'] || (req.socket.encrypted ? 'https' : 'http')).split(',')[0].trim(), seen = `${proto}://${req.headers.host}`, origin = require('./lib/shortlinks').base(seen) || seen;
+      const f = await require('./lib/bigfiles').receive(req, me, url.searchParams.get('name') || 'file', url.searchParams.get('type') || '', origin);
+      return json(res, 200, { ...require('./lib/bigfiles').view(f), local: /^https?:\/\/(localhost|127\.|192\.168\.|10\.|0\.0\.0\.0)/i.test(origin) });
+    } catch (e) { return json(res, 400, { error: e.message }); }
+  }
   if (p === '/api/mailbox/new' && m === 'POST') {
-    const b = await readJson(req, 40e6); const list = v => (Array.isArray(v) ? v : String(v || '').split(/[\s,;]+/)).map(x => x.trim().toLowerCase()).filter(Boolean);
+    const b = await readJson(req, 90e6); const list = v => (Array.isArray(v) ? v : String(v || '').split(/[\s,;]+/)).map(x => x.trim().toLowerCase()).filter(Boolean);
     try { return json(res, 200, await inbox.send(null, me, { background: true, accountId: b.accountId, to: list(b.to), cc: list(b.cc), bcc: list(b.bcc), subject: String(b.subject || '(no subject)'), text: b.text, html: b.html, attachments: b.attachments })); } catch (e) { return json(res, 400, { error: e.message }); }
+  }
+  if (p === '/api/mailbox/po-pdfs-zip' && m === 'POST') {   // the same PDFs (named by PO) as ONE zip: a single download / Save window
+    try {
+      const b = await readJson(req), r = await require('./lib/popdf').build(Array.isArray(b.ids) ? b.ids.map(String) : [], me), inbox2 = require('./lib/inbox');
+      const entries = r.files.map(f => ({ name: f.name, read: () => require('./lib/popdf').readFile(f, me) }));
+      if (!entries.length) return json(res, 404, { error: 'No PDF found in the selected mails' });
+      res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent('PO PDFs')}.zip`, 'Cache-Control': 'no-store' });
+      return void require('./lib/minizip').writeZip(entries, res).catch(e => { try { res.destroy(); } catch {} });
+    } catch (e) { return json(res, 400, { error: e.message }); }
+  }
+  if (p === '/api/mailbox/po-pdfs' && m === 'POST') {   // selected mails -> their PDFs named by the PO number written inside each PDF
+    try { const b = await readJson(req); return json(res, 200, await require('./lib/popdf').build(Array.isArray(b.ids) ? b.ids.map(String) : [], me)); } catch (e) { return json(res, 400, { error: e.message }); }
   }
   if ((mt = p.match(/^\/api\/mailbox\/file\/(\w+)\/(\d+)$/))) {
     let f = inbox.file(mt[1], mt[2], me); if (f && !inbox.fileOk(f)) f = await inbox.recoverFile(mt[1], mt[2], me).catch(() => null); // missing or EMPTY (0 KB) on disk: fetch it again from the mailbox
@@ -1075,7 +1152,7 @@ async function api(req, res, url) {
     if (!t) return json(res, 404, { error: 'Email not found (or it belongs to someone else)' });
     if (!mt[2] && m === 'GET') { const recovering = inbox.recoverHtmlBg(t); return json(res, 200, { thread: { ...t }, mails: inbox.messages(t, true), recovering }); }
     if (m === 'POST') {
-      const b = await readJson(req, 40e6);
+      const b = await readJson(req, 90e6);
       try {
         if (mt[2] === 'reply') return json(res, 200, await inbox.send(t, me, { background: true, text: b.text, html: b.html, replyAll: !!b.replyAll, forward: !!b.forward, copyHandler: b.copyHandler !== false, to: b.to ? String(b.to).split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean) : undefined, cc: b.cc ? String(b.cc).split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean) : undefined, bcc: b.bcc ? String(b.bcc).split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean) : undefined, attachments: b.attachments }));
         if (mt[2] === 'assign' && !admin && t.agentId !== me.id) return json(res, 403, { error: 'Only the owner can hand this over' });
@@ -1350,7 +1427,7 @@ async function publicPages(req, res, url) {
 }
 
 // ---------- server ----------
-http.createServer({ maxHeaderSize: 65536 }, async (req, res) => {
+http.createServer({ maxHeaderSize: 65536, requestTimeout: 0 }, async (req, res) => {   // requestTimeout 0: a multi-GB upload may take longer than Node's default 5 minutes
   try { const h = String(req.headers.host || ''); if (h) require('./lib/shortlinks').seen(`${String(req.headers['x-forwarded-proto'] || (req.socket.encrypted ? 'https' : 'http')).split(',')[0]}://${h}`); } catch {}
   const url = new URL(req.url, 'http://x');
   // The phone app (WhatsApp Desk Mobile) runs on its own address (capacitor://localhost, http://localhost) and signs in with a token in the
@@ -1386,6 +1463,7 @@ http.createServer({ maxHeaderSize: 65536 }, async (req, res) => {
       if (!to) { res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><body style="font-family:system-ui;padding:40px;max-width:520px;margin:auto"><h2>Link not found</h2><p>This link is not valid any more. Please ask us for a new one.</p>'); }
       res.writeHead(302, { Location: to, 'Cache-Control': 'no-store' }); return res.end();
     }
+    if (url.pathname.startsWith('/dl/')) return require('./lib/bigfiles').serve(req, res, url);   // download link of a large mailed file
     if (url.pathname.startsWith('/go/') || url.pathname.startsWith('/call/')) return await publicPages(req, res, url);
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     let f =path.normalize(path.join(PUBLIC, url.pathname === '/' ? 'index.html' : url.pathname));
@@ -1408,7 +1486,7 @@ http.createServer({ maxHeaderSize: 65536 }, async (req, res) => {
   link.start();
   // The background jobs used to all start in the same second: every sheet, the DC index, the mailbox and the reports read and parse their big files together, and the memory of all of them
   // was needed at once (the NAS can then stop the app for using too much). Now they start one after another, a few seconds apart.
-  [() => sync.start(), () => itemidx.start(), () => inbox.start(), () => require('./lib/automail').start(), () => retail.start(), () => erp.start(), () => reports.start(), () => daily.start(), () => pofollow.start(), () => woo.start(), () => qbo.start(), () => social.start(), () => wapost.start()]
+  [() => sync.start(), () => itemidx.start(), () => inbox.start(), () => require('./lib/automail').start(), () => retail.start(), () => erp.start(), () => require('./lib/erplink').start(), () => erpdocs.start(), () => reports.start(), () => daily.start(), () => pofollow.start(), () => woo.start(), () => qbo.start(), () => social.start(), () => require('./lib/trendvideo').start(), () => require('./lib/animeseries').start(), () => wapost.start()]
     .forEach((f, i) => setTimeout(() => { try { f(); } catch (e) { console.error('start failed:', e && e.message); } }, i * 6000));
   console.log(`\n  WhatsApp Desk running at http://localhost:${cfg.port}`);
   console.log(`  Mode: ${{ cloud: 'LIVE (WhatsApp Cloud API connected)', link: 'LINKED PHONE (WhatsApp Web style, see Settings)', demo: 'DEMO (no WhatsApp yet: use Settings → WhatsApp connection, or the Test Phone)' }[wa.mode()]}`);
