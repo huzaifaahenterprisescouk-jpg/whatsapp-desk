@@ -1,6 +1,9 @@
 // A stray error in any background job (sheet sync, WhatsApp library, mail, ...) must be logged, never stop the whole desk.
 process.on('uncaughtException', e => console.error('[uncaughtException]', e && e.stack || e));
 process.on('unhandledRejection', e => console.error('[unhandledRejection]', e && e.stack || e));
+// Hosting servers often have a broken IPv6 route: a site with both IPv4 and IPv6 addresses then times out (ETIMEDOUT) although it opens fine in a browser. Try IPv4 first and fall back quickly.
+try { require('dns').setDefaultResultOrder('ipv4first'); } catch {}
+try { const net = require('net'); if (net.setDefaultAutoSelectFamily) { net.setDefaultAutoSelectFamily(true); net.setDefaultAutoSelectFamilyAttemptTimeout && net.setDefaultAutoSelectFamilyAttemptTimeout(1500); } } catch {}
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto'), zlib = require('zlib');
 const cfg = require('./lib/config');
 const health = require('./lib/health');   // data/health.log: why / when the app stops
