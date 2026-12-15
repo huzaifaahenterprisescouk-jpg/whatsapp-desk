@@ -1,9 +1,0 @@
-{
-  "desk": "https://YOUR-DESK-ADDRESS",
-  "token": "gpu_... (Anime series -> My PC graphics card -> Create token)",
-  "backend": "comfy",
-  "comfy": "http://127.0.0.1:8188",
-  "workflow": "workflow.json",
-  "fps": 16,
-  "maxMinutes": 25
-}
