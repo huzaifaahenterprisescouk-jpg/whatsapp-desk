@@ -1714,3 +1714,35 @@ tr.ch-on td{background:var(--accent-soft,#e8f1ee)}.ch-tick,#ch-all{width:16px;he
 .am-unsaved{color:#b45309;font-weight:700}.am-unsaved::before{content:"● ";}
 @media(max-width:900px){.am-layout{grid-template-columns:1fr}.am-nav{position:static;flex-direction:row;overflow-x:auto}.am-nav button{white-space:nowrap;width:auto}
   .am-pe-h{display:none}.am-person{grid-template-columns:1fr 1fr}.am-who,.am-cos{grid-column:1/-1}.am-person .am-c{display:flex;align-items:center;gap:10px;justify-content:flex-start;text-align:left;padding-top:0}.am-person .am-c::before,.am-cos::before{content:attr(data-l);font-size:11px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-3)}.am-cos::before{display:block;margin-bottom:4px}}
+
+/* signature shown inside the message like Gmail: plain text under what you write, small logo, then the ••• chip for the quoted mail */
+.sigprev:not(.off){border:0;border-radius:0;background:none;margin:8px 12px 2px;padding:0;font-size:13px;line-height:1.45;max-height:none;color:inherit}
+.sigprev:not(.off) .sigl{display:none}
+.sigprev:not(.off) .sigb img{max-width:110px;max-height:110px;width:auto!important;height:auto}
+.sigprev:not(.off):hover{background:none;outline:1px dashed var(--line-2);outline-offset:3px}
+.qdots{display:inline-block;margin:6px 12px 8px;padding:0 8px;line-height:12px;height:14px;border-radius:7px;background:#e8eaed;color:#5f6368;font-size:11px;letter-spacing:1px;cursor:pointer;border:0;user-select:none}
+.qdots:hover{background:#dadce0}
+.qchain{margin:0 12px 10px;font-family:Arial,sans-serif;font-size:13px;color:#555}
+.qchain blockquote{margin:6px 0 0;padding-left:12px;border-left:2px solid #ccc;white-space:pre-wrap;max-height:260px;overflow:auto}
+/* WhatsApp-like chat extras: message arrow, star, reply bar, search in chat */
+.msgs .mrow .m{position:relative}
+.msgs .mchev{position:absolute;top:2px;right:4px;width:22px;height:22px;border:0;border-radius:50%;background:color-mix(in srgb,var(--surface) 80%,transparent);color:var(--ink-2);display:none;place-items:center;padding:0;cursor:pointer;z-index:3}
+.msgs .mchev svg{width:14px;height:14px}
+.msgs .mrow:hover .mchev{display:grid}.msgs.selmode .mchev{display:none!important}
+.mstar{color:#f4b400;font-size:11px}
+.qt{display:block;border-left:3px solid #25d366;background:#0000000f;padding:4px 8px;border-radius:6px;margin-bottom:5px;color:#54656f;font-size:12.5px;white-space:pre-wrap;word-break:break-word}
+.rplbar{display:flex;align-items:center;gap:8px;margin:0 12px;padding:6px 10px;border-left:4px solid #25d366;background:var(--surface-2);border-radius:8px}
+.rplbar .rq{flex:1;min-width:0;display:flex;flex-direction:column;font-size:12.5px}.rplbar .rq b{color:#128c7e}.rplbar .rq span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink-2)}
+.gsb{display:flex;align-items:center;gap:6px;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--surface)}.gsb svg{width:16px;height:16px;color:var(--ink-3)}.gsb input{flex:1;min-width:0;border:0;background:transparent;outline:0;font:inherit}.gsb .gsc{font-size:12px;color:var(--ink-3);white-space:nowrap}
+.msgs .mrow.dim{opacity:.35}.msgs .mrow.hit .m{outline:2px solid #f4b40088}.msgs .mrow.hit.cur .m{outline:2px solid #f4b400}
+#th .btn.on{background:var(--brand-soft);color:var(--brand)}
+
+.fwdx{display:flex;gap:6px;flex-wrap:wrap;margin:2px 12px 4px}
+
+/* many recipients: rows keep their height (the window scrolls), a long list scrolls inside its own row, and every chip's × is the same size and centred */
+.cw-b>*{flex:none}
+.cw-r .grow,#rtoc,#rccc,#rbcc{max-height:168px;overflow-y:auto}
+.rcc,.rbcc,.rto{align-items:flex-start}
+.rc{box-sizing:border-box;align-items:center}
+.rc button{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;min-width:20px;padding:0;margin:0 0 0 2px;line-height:1;font-size:15px;text-align:center;border-radius:50%}
+.rc .rcn{line-height:1}

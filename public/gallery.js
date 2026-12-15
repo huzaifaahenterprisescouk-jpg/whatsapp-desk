@@ -6,7 +6,8 @@ Object.assign(ICONS, {
   dl: '<path d="M12 4v11"/><path d="M7 11l5 5 5-5"/><path d="M5 20h14"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
 });
-const GAL = { on: false, sel: new Set(), phone: '' };
+for (const [k, v] of Object.entries({star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>', search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>'})) if (!ICONS[k]) ICONS[k] = v;
+const GAL = { on: false, sel: new Set(), phone: '', q: '', hit: -1, star: false, reply: null };
 const isImg = m => m && m.media && m.media.kind === 'image';
 const ALBUM_GAP = 5 * 60 * 1000;
 
@@ -41,16 +42,21 @@ function groupBubble(g) {
 // ---------- the message list, with selection ----------
 renderMsgs = function () {
   const el = $('#msgs'); if (!el) return;
-  if (GAL.phone !== S.sel) { GAL.phone = S.sel; GAL.on = false; GAL.sel.clear(); }
+  if (GAL.phone !== S.sel) { GAL.phone = S.sel; GAL.on = false; GAL.sel.clear(); GAL.q = ''; GAL.star = false; GAL.reply = null; document.querySelectorAll('#gsb').forEach(x => x.remove()); }
   const alive = new Set(S.msgs.map(m => m.id)); for (const id of [...GAL.sel]) if (!alive.has(id)) GAL.sel.delete(id);
   const stick = el.scrollHeight - el.scrollTop - el.clientHeight < 120 || !el.dataset.init, keep = el.scrollTop;
   let last = '', html = '';
-  for (const g of groupMsgs(S.msgs)) {
+  const qs = GAL.q;
+  for (const g of groupMsgs(GAL.star ? S.msgs.filter(m => m.starred) : S.msgs)) {
     const m = g[0], d = dayLabel(m.ts); if (d !== last) { html += `<div class="day">${d}</div>`; last = d; }
     if (m.dir === 'sys') { html += bubble(m); continue; }
     const ids = g.map(x => x.id), on = ids.every(i => GAL.sel.has(i));
-    html += `<div class="mrow ${m.dir === 'out' ? 'out' : 'in'} ${on ? 'picked' : ''}" data-ids="${ids.join(',')}"><button type="button" class="selc" title="Select" aria-label="Select message">${ic('check')}</button>${groupBubble(g)}</div>`;
+    let bh = groupBubble(g); if (g.some(x => x.starred)) bh = bh.replace('<div class="ts">', '<div class="ts"><span class="mstar" title="Starred">★</span> ');
+    bh = bh.replace(/^(<div class="m [^"]*">)/, '$1<button type="button" class="mchev" title="Message options" aria-label="Message options">' + ic('chevD') + '</button>');
+    const hit = qs && g.some(x => (x.text || '').toLowerCase().includes(qs));
+    html += `<div class="mrow ${m.dir === 'out' ? 'out' : 'in'} ${on ? 'picked' : ''} ${qs ? (hit ? 'hit' : 'dim') : ''}" data-ids="${ids.join(',')}"><button type="button" class="selc" title="Select" aria-label="Select message">${ic('check')}</button>${bh}</div>`;
   }
+  if (GAL.star && !html) html = '<div class="sys">No starred messages in this chat yet. Right-click a message and choose Star.</div>';
   el.classList.toggle('selmode', GAL.on);
   el.innerHTML = html; el.dataset.init = 1; el.scrollTop = stick ? el.scrollHeight : keep;
   if (!el.dataset.gal) { el.dataset.gal = 1; el.addEventListener('click', galClick, true); el.addEventListener('contextmenu', galCtx); el.addEventListener('touchstart', galPress, { passive: true }); el.addEventListener('touchend', galPressEnd); el.addEventListener('touchmove', galPressEnd, { passive: true }); }
@@ -60,41 +66,84 @@ function galClick(e) {
   const row = e.target.closest('.mrow'); if (!row) return;
   const ids = row.dataset.ids.split(',');
   const toggle = () => { const on = ids.every(i => GAL.sel.has(i)); ids.forEach(i => on ? GAL.sel.delete(i) : GAL.sel.add(i)); if (!GAL.sel.size) GAL.on = false; renderMsgs(); };
+  const chv = e.target.closest('.mchev'); if (chv) { e.preventDefault(); e.stopPropagation(); const r = chv.getBoundingClientRect(); galMenuFor(ids, r.left, r.bottom + 4); return; }
   if (e.target.closest('.selc')) { e.preventDefault(); e.stopPropagation(); GAL.on = true; toggle(); return; }
   if (GAL.on) { if (e.target.closest('audio,video')) return; e.preventDefault(); e.stopPropagation(); toggle(); return; }
   const a = e.target.closest('[data-gal]'); if (a) { e.preventDefault(); e.stopPropagation(); lbOpen(a.dataset.gal); }
 }
 
-// ---------- right-click (or long-press on a phone) a message: WhatsApp-style menu ----------
 function galMenuClose() { document.querySelectorAll('.cmenu').forEach(x => x.remove()); }
-function galCtx(e) {
-  const row = e.target.closest('.mrow'); if (!row) return; e.preventDefault();
-  const ids = row.dataset.ids.split(','), inSel = GAL.on && ids.every(i => GAL.sel.has(i));
-  const picked = () => S.msgs.filter(m => (inSel ? GAL.sel.has(m.id) : ids.includes(m.id)));
-  const pk = picked(), canText = pk.some(m => (m.text || '').trim()), canDl = pk.some(m => m.media), imgs = pk.filter(m => isImg(m) && !m.error);
+// ---------- message menu (right-click, long-press, or the small arrow on a message): Reply, Star, Info, Select, Forward, Copy, Download, Delete ----------
+function galMenuFor(ids, x, y) {
+  const inSel = GAL.on && ids.every(i => GAL.sel.has(i));
+  const pk = S.msgs.filter(m => (inSel ? GAL.sel.has(m.id) : ids.includes(m.id)));
+  const canText = pk.some(m => (m.text || '').trim()), canDl = pk.some(m => m.media), imgs = pk.filter(m => isImg(m) && !m.error), one = pk.length === 1 ? pk[0] : null, allStar = pk.length && pk.every(m => m.starred);
   const items = [
     ...(imgs.length ? [['Open photo', 'chevR', () => lbOpen(imgs[0].id)]] : []),
+    ...(one && one.dir !== 'sys' ? [['Reply', 'reply', () => galReply(one)]] : []),
+    ['Forward', 'fwd', () => galForward(pk)],
+    ...(canText ? [['Copy', 'copy', () => galCopy(pk)]] : []),
+    [allStar ? 'Unstar' : 'Star', 'star', () => galStar(pk, !allStar)],
+    ...(one ? [['Message info', 'info', () => galInfo(one)]] : []),
     [GAL.on && inSel ? 'Unselect' : 'Select', 'check', () => { GAL.on = true; ids.forEach(i => inSel ? GAL.sel.delete(i) : GAL.sel.add(i)); if (!GAL.sel.size) GAL.on = false; renderMsgs(); renderThreadHead(); }],
-    ['Forward', 'fwd', () => galForward(picked())],
-    ...(canText ? [['Copy', 'copy', () => galCopy(picked())]] : []),
-    ...(canDl ? [['Download', 'dl', () => galDownload(picked())]] : []),
-    ['Delete', 'trash', () => galDelete(picked()), true],
+    ...(canDl ? [['Download', 'dl', () => galDownload(pk)]] : []),
+    ['Delete', 'trash', () => galDelete(pk), true],
   ];
   galMenuClose();
   const m = document.createElement('div'); m.className = 'cmenu';
   m.innerHTML = items.map(([t, ico, , danger], i) => `<button type="button" data-i="${i}" class="${danger ? 'danger' : ''}">${ic(ico)}<span>${t}</span></button>`).join('');
   document.body.appendChild(m);
-  const x = e.clientX ?? 20, y = e.clientY ?? 20, w = m.offsetWidth, h = m.offsetHeight;
+  const w = m.offsetWidth, h = m.offsetHeight;
   m.style.left = Math.max(6, Math.min(x, innerWidth - w - 6)) + 'px'; m.style.top = Math.max(6, Math.min(y, innerHeight - h - 6)) + 'px';
   m.onclick = ev => { const b = ev.target.closest('button[data-i]'); if (!b) return; galMenuClose(); items[+b.dataset.i][2](); };
   m.oncontextmenu = ev => ev.preventDefault();
+}
+function galCtx(e) {
+  const row = e.target.closest('.mrow'); if (!row) return; e.preventDefault();
+  galMenuFor(row.dataset.ids.split(','), e.clientX ?? 20, e.clientY ?? 20);
+}
+async function galStar(pk, on) {
+  try { await api(`/conversations/${S.sel}/star`, { method: 'POST', body: { ids: pk.map(m => m.id), on } }); pk.forEach(m => { m.starred = on; }); renderMsgs(); toast(on ? 'Starred' : 'Star removed'); } catch (e) { toast(e.message, true); }
+}
+function galInfo(m) {
+  const who = m.dir === 'out' ? (m.from === 'bot' ? 'Auto-reply (bot)' : m.from === 'phone' ? 'Sent from the phone' : (m.agentName || 'Team')) : (m.sender && (m.sender.name || m.sender.phone) ? (m.sender.name || '+' + m.sender.phone) : 'Customer');
+  const kind = m.media ? (m.media.kind || 'file') + (m.media.name ? ' · ' + m.media.name : '') : 'text';
+  const row = (k, v) => `<div class="kv"><span>${k}</span><b>${v}</b></div>`;
+  modal(`<h3>${ic('info')} Message info</h3>${row('From', esc(who))}${row('Direction', m.dir === 'out' ? 'Sent' : 'Received')}${row('Date', esc(new Date(m.ts).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })))}${row('Type', esc(kind))}${row('Status', m.error ? '<span style="color:#d93025">Not delivered: ' + esc(m.error) + '</span>' : m.dir === 'out' ? 'Sent' : 'Received')}${row('Starred', m.starred ? 'Yes' : 'No')}${m.text ? `<div class="hint" style="margin-top:10px;white-space:pre-wrap;max-height:160px;overflow:auto">${esc(m.text)}</div>` : ''}<div class="acts"><button class="btn primary" id="ix">Close</button></div>`, (bg, close) => { $('#ix', bg).onclick = close; });
+}
+// Reply: the message you answer is shown above the box and added to your text as a quote ("> ...", WhatsApp shows it as a quote)
+function galReply(m) {
+  const t = (m.text || '').trim() || (m.media ? '[' + (m.media.kind || 'file') + ']' : ''); if (!t) return;
+  const who = m.dir === 'out' ? (m.agentName || 'You') : ((m.sender && m.sender.name) || ((S.convs.find(c => c.phone === S.sel) || {}).name) || 'Customer');
+  GAL.reply = { id: m.id, who, text: t.replace(/\s+/g, ' ').slice(0, 140) }; galReplyBar();
+  GAL.on = false; GAL.sel.clear(); renderMsgs(); renderThreadHead(); const ta = $('#ctext'); if (ta) ta.focus();
+}
+function galReplyBar() {
+  document.querySelectorAll('#rplbar').forEach(x => x.remove()); const w = $('#cmpwrap'); if (!w || !GAL.reply) return;
+  const d = document.createElement('div'); d.id = 'rplbar'; d.className = 'rplbar'; d.innerHTML = `<div class="rq"><b>${esc(GAL.reply.who)}</b><span>${esc(GAL.reply.text)}</span></div><button type="button" class="btn ghost sm" title="Cancel reply">${ic('x')}</button>`;
+  d.querySelector('button').onclick = () => { GAL.reply = null; d.remove(); }; w.insertBefore(d, w.firstChild);
+}
+document.addEventListener('submit', e => {
+  if (!e.target || e.target.id !== 'cf' || !GAL.reply) return; const ta = $('#ctext'); if (!ta || !ta.value.trim()) return;
+  ta.value = '> ' + GAL.reply.who + ': ' + GAL.reply.text + '\n\n' + ta.value; GAL.reply = null; document.querySelectorAll('#rplbar').forEach(x => x.remove());
+}, true);
+// search inside the chat (matches are lit, the others dimmed; arrows jump between them)
+function galSearch(open) {
+  document.querySelectorAll('#gsb').forEach(x => x.remove()); GAL.q = ''; if (!open) { renderMsgs(); return; }
+  const th = $('#th'); if (!th) return; const b = document.createElement('div'); b.id = 'gsb'; b.className = 'gsb';
+  b.innerHTML = `${ic('search')}<input type="search" placeholder="Search in this chat" autocomplete="off" spellcheck="false"><span class="gsc"></span><button type="button" class="btn ghost sm" data-d="-1" title="Previous">${ic('chevL')}</button><button type="button" class="btn ghost sm" data-d="1" title="Next">${ic('chevR')}</button><button type="button" class="btn ghost sm" data-x="1" title="Close">${ic('x')}</button>`;
+  th.after(b); const inp = $('input', b); inp.focus();
+  const hits = () => [...document.querySelectorAll('#msgs .mrow.hit')], go = d => { const h = hits(); if (!h.length) return; GAL.hit = (GAL.hit + d + h.length) % h.length; h.forEach((x, i) => x.classList.toggle('cur', i === GAL.hit)); h[GAL.hit].scrollIntoView({ block: 'center' }); $('.gsc', b).textContent = `${GAL.hit + 1} / ${h.length}`; };
+  inp.oninput = () => { GAL.q = inp.value.trim().toLowerCase(); GAL.hit = -1; renderMsgs(); const n = hits().length; $('.gsc', b).textContent = GAL.q ? (n ? n + ' found' : 'No match') : ''; if (n) go(1); };
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(e.shiftKey ? -1 : 1); } else if (e.key === 'Escape') galSearch(false); };
+  b.onclick = e => { const x = e.target.closest('button'); if (!x) return; if (x.dataset.x) galSearch(false); else go(+x.dataset.d); };
 }
 let galTimer = 0;
 function galPress(e) { const t = e.touches[0]; galEnd(); galTimer = setTimeout(() => { galTimer = 0; const row = e.target.closest('.mrow'); if (row && !GAL.on) galCtx({ target: e.target, clientX: t.clientX, clientY: t.clientY, preventDefault() {} }); }, 520); }
 function galPressEnd() { galEnd(); }
 function galEnd() { if (galTimer) { clearTimeout(galTimer); galTimer = 0; } }
 document.addEventListener('mousedown', e => { if (!e.target.closest('.cmenu')) galMenuClose(); }, true);
-document.addEventListener('keydown', e => { if (e.key === 'Escape') galMenuClose(); }, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (document.querySelector('.cmenu')) galMenuClose(); else if (GAL.on && !document.querySelector('.modal-bg,.lb')) { GAL.on = false; GAL.sel.clear(); renderMsgs(); renderThreadHead(); } } }, true);
 addEventListener('blur', galMenuClose); addEventListener('resize', galMenuClose);
 document.addEventListener('wheel', galMenuClose, { capture: true, passive: true });
 
@@ -105,14 +154,26 @@ document.addEventListener('wheel', galMenuClose, { capture: true, passive: true 
 }
 function galHead() {
   const el = $('#th'); if (!el) return; el.dataset.sel = String(GAL.on) + GAL.sel.size;
-  if (!GAL.on) return;
+  if (!GAL.on) {
+    if (!el.querySelector('#gsel0') && S.sel) el.insertAdjacentHTML('beforeend', `<button class="btn ghost sm" id="gsrch" title="Search in this chat">${ic('search')}</button><button class="btn ghost sm ${GAL.star ? 'on' : ''}" id="gstr" title="Starred messages">${ic('star')}</button><button class="btn ghost sm" id="gsel0" title="Select messages">${ic("check")}</button>`);
+    const g1 = $('#gsrch', el); if (g1) g1.onclick = () => galSearch(!document.querySelector('#gsb'));
+    const g2 = $('#gstr', el); if (g2) g2.onclick = () => { GAL.star = !GAL.star; renderMsgs(); renderThreadHead(); toast(GAL.star ? 'Showing starred messages only' : 'Showing all messages'); };
+    const g3 = $('#gsel0', el); if (g3) g3.onclick = () => { GAL.on = true; renderMsgs(); renderThreadHead(); };
+    return;
+  }
   const picked = S.msgs.filter(m => GAL.sel.has(m.id)), hasMedia = picked.some(m => m.media), hasText = picked.some(m => (m.text || '').trim());
   el.innerHTML = `<button class="btn ghost sm" id="gx" title="Cancel">${ic('x')}</button><div class="t"><b>${picked.length ? picked.length + ' selected' : 'Select messages'}</b><span>${picked.length ? '' : 'Click messages to select them'}</span></div>
+    <button class="btn sm" id="gall" title="Select all">${ic('check')} All</button>
+    <button class="btn sm" id="grp" title="Reply" ${picked.length === 1 ? '' : 'disabled'}>${ic('reply')}</button>
+    <button class="btn sm" id="gst" title="Star / unstar" ${picked.length ? '' : 'disabled'}>${ic('star')}</button>
+    <button class="btn sm" id="ginf" title="Message info" ${picked.length === 1 ? '' : 'disabled'}>${ic('info')}</button>
     <button class="btn sm" id="gfw" ${picked.length ? '' : 'disabled'}>${ic('fwd')} Forward</button>
     <button class="btn sm" id="gcp" title="Copy text" ${hasText ? '' : 'disabled'}>${ic('copy')}</button>
     <button class="btn sm" id="gdl" title="Download photos / files" ${hasMedia ? '' : 'disabled'}>${ic('dl')}</button>
     <button class="btn sm danger" id="gdel" ${picked.length ? '' : 'disabled'}>${ic('trash')} Delete</button>`;
   $('#gx').onclick = () => { GAL.on = false; GAL.sel.clear(); renderMsgs(); renderThreadHead(); };
+  $('#gall').onclick = () => { S.msgs.filter(m => m.dir !== 'sys').forEach(m => GAL.sel.add(m.id)); renderMsgs(); renderThreadHead(); };
+  $('#grp').onclick = () => galReply(picked[0]); $('#gst').onclick = () => galStar(picked, !picked.every(m => m.starred)); $('#ginf').onclick = () => galInfo(picked[0]);
   $('#gfw').onclick = () => galForward(picked);
   $('#gcp').onclick = () => galCopy(picked);
   $('#gdl').onclick = () => galDownload(picked);

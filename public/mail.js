@@ -177,6 +177,7 @@ function gmenu(anchor, items) {
 // ---------- folders / search ----------
 const allLabels = () => { const s = new Set(S.mail.labels || []); for (const t of S.mail.threads) if (t.labels) for (const l of t.labels) s.add(l); return [...s].sort((a, b) => a.localeCompare(b)); };
 const mperm = k => isAdmin() || !!((S.mail.perms || {})[k]);
+const canFwd = () => { if (isAdmin()) return true; const f = (S.mail.perms || {}).forward; return !f || f.all !== false || (f.ids || []).includes(S.me && S.me.id); };
 // admin switch "show the original Gmail labels": when it is off, team members use private labels of their own
 const privMode = () => !isAdmin() && (S.mail.perms || {}).showGmailLabels === false;
 const canMakeLabel = () => isAdmin() || privMode() || mperm('createLabels');
@@ -410,6 +411,7 @@ function gmRail() {
     ${main.map(row).join('')}
     <button class="fl" id="gmore" title="${moreOn ? 'Less' : 'More'}">${ic(moreOn ? 'chevU' : 'chevD')}<span class="fn">${moreOn ? 'Less' : 'More'}</span></button>
     ${moreOn ? more.map(row).join('') + `<button class="fl" id="gmanage" title="Manage labels">${ic('cog')}<span class="fn">Manage labels</span></button>${canMakeLabel() ? `<button class="fl" id="gnl2" title="Create new label">${ic('plus')}<span class="fn">Create new label</span></button>` : ''}` : ''}
+    <button class="fl" id="gbook" title="Contacts">${ic('user')}<span class="fn">Contacts</span></button>
     <button class="fl" id="gsig" title="My signature">${ic('edit')}<span class="fn">My signature</span></button>
     <button class="fl" id="gam" title="My auto reply">${ic('spark')}<span class="fn">My auto reply</span></button>
     ${S.mail.accounts.length > 1 ? `<button class="fl" id="gdef" title="Which mailbox new messages are sent from">${ic('mail')}<span class="fn">My default sender</span></button>` : ''}
@@ -420,6 +422,7 @@ function gmRail() {
   railDropWire();
   $('#gcomp').onclick = () => compose();
   $('#gmore').onclick = () => { S.mail.more = !moreOn; gmRail(); };
+  $('#gbook').onclick = () => bookModal();
   $('#gsig').onclick = sigModal; if ($('#gam')) $('#gam').onclick = () => typeof amMyModal === 'function' && amMyModal(); if ($('#gdef')) $('#gdef').onclick = defSenderModal; if ($('#gflt')) $('#gflt').onclick = manageFilters; $('#glm').onclick = manageLabels;
   if ($('#gnl')) $('#gnl').onclick = newLabel; if ($('#gnl2')) { $('#gnl2').onclick = newLabel; $('#gmanage').onclick = manageLabels; }
   $('#grail').onclick = e => { const b = e.target.closest('.fl[data-f]'); if (!b) return; S.mail.folder = b.dataset.f; S.mail.q = ''; $('#mq').value = ''; if (b.dataset.f === 'archive') archiveLoad('', true); $('#mclr').hidden = true; S.mail.sel = null; S.mail.page = 0; S.mail.chk.clear(); S.mail.drawer = false; $('#gm').classList.remove('drawer'); gmRender(); };
@@ -633,9 +636,10 @@ const p=()=>parent.postMessage({mh:'${m.id}',h:document.documentElement.scrollHe
 }
 window.addEventListener('message', e => { const d = e.data; if (!d || !d.mh) return; const f = $(`.mframe[data-id="${d.mh}"]`); if (f && e.source === f.contentWindow) f.style.height = Math.min(+d.h + 2, 20000) + 'px'; });
 
-const replyBtnsHtml = () => `<button class="rb" data-r="reply">${ic('reply')} Reply</button><button class="rb" data-r="all">${ic('replyall')} Reply all</button><button class="rb" data-r="fwd">${ic('fwd')} Forward</button>`;
+const replyBtnsHtml = () => `<button class="rb" data-r="reply">${ic('reply')} Reply</button><button class="rb" data-r="all">${ic('replyall')} Reply all</button>${canFwd() ? `<button class="rb" data-r="fwd">${ic('fwd')} Forward</button>` : ''}`;
 // Reply / Forward open INSIDE the open conversation: the thread is not redrawn, so the screen stays where it is and moves down to the reply box
 function replyOpen(mode, mid, draft) {
+  if (mode === 'fwd' && !canFwd()) return toast('Forwarding mail is not switched on for you. Ask the admin.', true);
   if (!draft) draft = (S.mail.drafts || []).find(d => d.threadId === S.mail.sel && d.replyMode === mode) || null; // a saved reply to this conversation comes back
   S.mail.reply = { mode, mid: mid || '', draft };
   const rb = $('#rbtns'), host = $('#rbox'); if (!rb || !host) return gmThread();
@@ -707,12 +711,12 @@ function msgHtml(m, tok) {
 // deletes ONLY the selected message; the rest of the conversation stays (a conversation with one message is moved to the Bin)
 async function delMsg(t, mid) {
   if (!mid || (t.count || 0) < 2) return tdo([t.id], 'trash');
-  try { await mpost(t.id, 'delmsg', { mid }); S.mail.mails = (S.mail.mails || []).filter(x => x.id !== mid); S.mail.open.delete(mid); await mreload(); toast('Message deleted'); } catch (e) { toast(e.message, true); }
+  try { await mpost(t.id, 'delmsg', { mid }); S.mail.mails = (S.mail.mails || []).filter(x => x.id !== mid); S.mail.open.delete(mid); await mreload(); toast('Message moved to the Bin'); } catch (e) { toast(e.message, true); }
 }
 function msgMenu(anchor, t, mid) {
   const trashed = t.trashed || t.spam, go = (mode) => replyOpen(mode, mid);
   gmenu(anchor, [
-    { t: 'Reply', f: () => go('reply') }, { t: 'Reply all', f: () => go('all') }, { t: 'Forward', f: () => go('fwd') }, '-',
+    { t: 'Reply', f: () => go('reply') }, { t: 'Reply all', f: () => go('all') }, ...(canFwd() ? [{ t: 'Forward', f: () => go('fwd') }] : []), '-',
     { t: 'Mark as unread', f: async () => { try { await mpost(t.id, 'unread'); S.mail.sel = null; await mreload(); toast('Marked as unread'); } catch (e) { toast(e.message, true); } } },
     { t: t.important ? 'Not important' : 'Mark as important', f: () => tdo([t.id], 'important') },
     { t: 'Print', f: () => printThread(S.mail.sel && mthread(S.mail.sel) || t, mid) }, '-',
@@ -809,9 +813,15 @@ function rteImages(ed) {
   const hide = () => { cur = null; if (ov) { ov.remove(); ov = null; } };
   const place = () => {
     if (!cur || !ed.isConnected || !cur.isConnected) return hide();
-    const r = cur.getBoundingClientRect(), er = ed.getBoundingClientRect(); if (r.bottom < er.top || r.top > er.bottom) { ov.style.display = 'none'; return; } ov.style.display = '';
+    const r0 = cur.getBoundingClientRect(); let L = r0.left, T = r0.top, R = r0.right, B = r0.bottom;
+    for (let el = cur.parentElement; el && el !== document.documentElement; el = el.parentElement) {   // the frame follows only the part of the picture that is really visible: a big picture scrolled inside the message / window never draws over To, Subject or the page
+      const cs = getComputedStyle(el); if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue; const q = el.getBoundingClientRect();
+      if (cs.overflowX !== 'visible') { L = Math.max(L, q.left); R = Math.min(R, q.right); } if (cs.overflowY !== 'visible') { T = Math.max(T, q.top); B = Math.min(B, q.bottom); }
+    }
+    if (R - L < 4 || B - T < 4) { ov.style.display = 'none'; return; } ov.style.display = '';
+    const r = { left: L, top: T, width: R - L, height: B - T };
     Object.assign(ov.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
-    const tb = $('.imgtb', ov), w = Math.round(r.width), act = ['best', 'small', 'orig'].find(k => Math.round(SIZES[k](cur)) === w);
+    const tb = $('.imgtb', ov), w = Math.round(r0.width), act = ['best', 'small', 'orig'].find(k => Math.round(SIZES[k](cur)) === w);
     $$('[data-s]', tb).forEach(b => b.classList.toggle('on', b.dataset.s === act));
     tb.style.top = Math.min(r.height + 6, innerHeight - r.top - 44) + 'px';
   };
@@ -982,21 +992,33 @@ function chipField(id, list, onChange, grp) {
   box.flush = () => { const i = inp0; if (i && i.value.trim()) { const v = i.value; i.value = ''; add(v); draw(); } }; draw(); return box;
 }
 const contactList = () => ''; // suggestions now come from the custom box in pick.js (no-reply senders hidden)
-const attHtml = files => files.map((f, i) => `<span class="fchip lf" data-lf="${i}" title="Click to preview">${!f.big && fileKind(f.filename, f.type) === 'image' ? `<img class="fth" src="data:${esc(f.type || 'image/png')};base64,${f.b64}">` : fileIcon(f.filename, f.type, 18)} ${esc(f.filename)} <small>${fmtSize(f.size)}${f.big ? ' · sent as a link' : ''}</small><button type="button" data-rm="${i}" title="Remove">×</button></span>`).join('');
+const attHtml = files => files.map((f, i) => `<span class="fchip lf" data-lf="${i}" title="Click to preview">${!f.big && f.b64 && fileKind(f.filename, f.type) === 'image' ? `<img class="fth" src="data:${esc(f.type || 'image/png')};base64,${f.b64}">` : fileIcon(f.filename, f.type, 18)} ${esc(f.filename)} <small>${fmtSize(f.size)}${f.big ? ' · sent as a link' : ''}</small><button type="button" data-rm="${i}" title="Remove">×</button></span>`).join('');
 
+// the earlier mail that goes under a reply (the server adds it when you send): shown behind a ••• chip like Gmail
+function quoteChip(ms) {
+  const m = (ms || [])[(ms || []).length - 1], src = m ? String((m.text || '') + (m.chain || '')).replace(/\r/g, '').trim().slice(0, 20000) : ''; if (!src) return '';
+  const nm = (m.from && m.from.name) || '', em = (m.from && m.from.email) || '', who = nm && nm !== em ? `${nm} <${em}>` : em;
+  return `<button type="button" class="qdots" title="Show trimmed content" onclick="var c=this.nextElementSibling;c.hidden=!c.hidden">•••</button><div class="qchain" hidden><div>On ${esc(new Date(m.date).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }))}, ${esc(who)} wrote:</div><blockquote>${esc(src)}</blockquote></div>`;
+}
 // ---------- inline reply / forward ----------
 function replyBox() {
   const t = mthread(S.mail.sel), r = S.mail.reply, host = $('#rbox'); if (!host || !t) return;
   const ms = S.mail.mails, ref = (r.mid && ms.find(m => m.id === r.mid)) || [...ms].reverse().find(m => m.dir === 'in') || ms[ms.length - 1];
   const isF = r.mode === 'fwd', to = [], cc = [], bcc = [], files = (S.mail.dropped || []).splice(0);
+  if (isF && ref && !r.draft) {   // the attachments of the mail you forward go along automatically (if that mail has none, those of the nearest earlier mail that has some); remove any with the x
+    const withF = m => (m.files || []).filter(f => f && f.name && f.name !== 'inline-image'), at = ms.indexOf(ref); let src = ref, fl = withF(ref);
+    for (let k = at - 1; !fl.length && k >= 0; k--) { fl = withF(ms[k]); src = ms[k]; }
+    fl.forEach(f => files.push({ filename: f.name, type: f.type || '', size: f.size || 0, fwd: { mid: src.id, i: f.i } }));
+  }
   if (!isF && ref) to.push(ref.dir === 'in' ? (ref.replyTo || ref.from.email) : (ref.to[0] || {}).email || t.whoEmail);
   if (r.mode === 'all' && ref) { const me = ((S.mail.accounts.find(a => a.id === t.accountId) || {}).user || '').toLowerCase(); [...ref.to, ...ref.cc].map(x => x.email).filter(e => e && e.toLowerCase() !== me && !to.includes(e)).forEach(e => cc.push(e)); }
   const dr = r.draft; if (dr) { to.splice(0, to.length, ...dr.to); cc.splice(0, cc.length, ...dr.cc); bcc.splice(0, bcc.length, ...dr.bcc); }
-  const fwdBody = isF && ref ? `<br><br><div class="fwdh">---------- Forwarded message ---------<br>From: ${esc(nameOf(ref.from))} &lt;${esc(ref.from.email)}&gt;<br>Date: ${new Date(ref.date).toLocaleString()}<br>Subject: ${esc(ref.subject)}<br>To: ${addrList(ref.to)}</div><br><blockquote>${esc((ref.text || '').slice(0, 20000)).replace(/\n/g, '<br>')}</blockquote>` : '';
-  host.innerHTML = `${contactList()}<div class="rbox"><div class="rtop">${ic(isF ? 'fwd' : r.mode === 'all' ? 'replyall' : 'reply')}<div class="rsum" id="rsum" role="button" tabindex="0" title="Click to show all recipients" ${isF ? 'hidden' : ''}></div><div class="rto" id="rtow" ${isF ? '' : 'hidden'}><span class="rtl">To</span><div id="rtoc"></div><button class="lnk" id="rccb" ${cc.length ? 'hidden' : ''}>Cc</button><button class="lnk" id="rbcb">Bcc</button></div></div>
+  const fwdBody = isF && ref ? `<br><br><div class="fwdwrap"><div class="fwdh">---------- Forwarded message ---------<br>From: ${esc(nameOf(ref.from))} &lt;${esc(ref.from.email)}&gt;<br>Date: ${new Date(ref.date).toLocaleString()}<br>Subject: ${esc(ref.subject)}<br>To: ${addrList(ref.to)}</div><br><blockquote>${esc((ref.text || '').slice(0, 20000)).replace(/\n/g, '<br>')}</blockquote></div>` : '';
+  host.innerHTML = `${contactList()}<div class="rbox"><div class="rtop">${ic(isF ? 'fwd' : r.mode === 'all' ? 'replyall' : 'reply')}<div class="rsum" id="rsum" role="button" tabindex="0" title="Click to show all recipients" ${isF ? 'hidden' : ''}></div><div class="rto" id="rtow" ${isF ? '' : 'hidden'}><span class="rtl">To</span><div id="rtoc"></div>${isF ? '<button class="lnk" id="rpk" title="Choose several people from your contacts">Contacts</button>' : ''}<button class="lnk" id="rccb" ${cc.length ? 'hidden' : ''}>Cc</button><button class="lnk" id="rbcb">Bcc</button></div></div>
+    ${isF ? '<div class="hint" style="margin:2px 12px 4px">Add as many addresses as you like: each person gets their own separate mail (the others are not shown). Only the Cc / Bcc you add goes to everyone.</div>' : ''}
     <div class="rcc" id="rccw" ${cc.length ? '' : 'hidden'}><span>Cc</span><div id="rccc"></div></div>
     <div class="rcc" id="rbcw" hidden><span>Bcc</span><div id="rbcc"></div></div>
-    <div class="rte-ed" id="red" contenteditable="true" role="textbox" aria-multiline="true" data-ph="Write your message…">${dr ? dr.html : fwdBody}</div>${sigPrevHtml()}<div class="fchips" id="rfl"></div>
+    <div class="rte-ed" id="red" contenteditable="true" role="textbox" aria-multiline="true" data-ph="Write your message…">${dr ? dr.html : fwdBody}</div>${sigPrevHtml()}${isF ? '' : quoteChip(ms)}${isF && !dr ? '<div class="fwdx"><button type="button" class="btn ghost sm" id="rfx1" title="Removes only the Forwarded message / From / Date / Subject / To lines; the rest of the mail stays">✕ Remove forwarded details</button></div>' : ''}<div class="fchips" id="rfl"></div>
     ${rteBar()}<div class="rfoot"><button class="btn primary sendb" id="rsend">Send</button><label class="ib" title="Attach files">${ic('clip')}<input type="file" id="rfi" multiple hidden></label><button type="button" class="ib" id="rq" title="Attach a quotation (adds the PDF and a short message)" style="width:auto;padding:0 10px;gap:6px;display:inline-flex;align-items:center;font-size:12.5px;font-weight:600">${ic('doc')} Quotation</button>${isF ? `<label class="hint" style="display:flex;align-items:center;gap:6px;margin-left:8px" title="Finds who handles the original sender's organization / domain (routing rules) and emails them a copy"><input type="checkbox" id="rcopy" checked> Send a copy to the person who handles this organization</label>` : ''}<span class="sp"></span><button class="ib" id="rdis" title="Discard draft">${ic('trash')}</button></div></div>`;
   const grp = {}, toBox = chipField('to', to, null, grp), ccBox = chipField('cc', cc, null, grp), bcBox = chipField('bcc', bcc, null, grp); $('#rtoc').appendChild(toBox); $('#rccc').appendChild(ccBox); $('#rbcc').appendChild(bcBox);
   const ed = $('#red'); rteWire(host, ed); if (!r.auto) { if (!isF) ed.focus({ preventScroll: true }); else toBox.querySelector('input').focus({ preventScroll: true }); }
@@ -1012,7 +1034,9 @@ function replyBox() {
   $('#rbcb').onclick = () => { expand(); $('#rbcw').hidden = false; $('#rbcb').hidden = true; bcBox.querySelector('input').focus(); };
   grp.reveal = () => { if ($('#rccw').hidden) { $('#rccw').hidden = false; $('#rccb').hidden = true; } if ($('#rbcw').hidden) { $('#rbcw').hidden = false; $('#rbcb').hidden = true; } };
   const drawF = () => { $('#rfl').innerHTML = attHtml(files); }; drawF();
-  $('#rfl').onclick = e => { const x = e.target.closest('[data-rm]'); if (x) { files.splice(+x.dataset.rm, 1); drawF(); return; } const l = e.target.closest('[data-lf]'); if (l) previewLocal(files, +l.dataset.lf); };
+  if ($('#rpk')) $('#rpk').onclick = async () => { await bookLoad(); bookPick(em => { if (!em.length) return; const i = toBox.querySelector('input'); i.value = em.join(', '); toBox.flush(); }); };
+  { const x1 = $('#rfx1'); if (x1) x1.onclick = () => { ed.querySelectorAll('.fwdh').forEach(n => n.remove()); touched = true; x1.remove(); }; }
+  $('#rfl').onclick = e => { const x = e.target.closest('[data-rm]'); if (x) { files.splice(+x.dataset.rm, 1); drawF(); return; } const l = e.target.closest('[data-lf]'); if (l) { const f = files[+l.dataset.lf]; if (f && f.fwd) window.open(mailFileUrl(f.fwd.mid, f.fwd.i, S.token), '_blank'); else previewLocal(files, +l.dataset.lf); } };
   $('#rfi').onchange = async e => { files.push(...await mailTakeFiles(e.target.files)); e.target.value = ''; drawF(); };
   const qts = []; $('#rq').onclick = () => qtMailPick(p => qtMailApply(p, { files, qts, to: () => to, addTo: e => { to.push(e); grp.to.draw(); if (coll) sumDraw(); }, ed, redraw: drawF }));
   mailDropZone(host.querySelector('.rbox'), async fl => { files.push(...await mailTakeFiles(fl)); drawF(); });
@@ -1021,15 +1045,15 @@ function replyBox() {
   const subj = /^(re|fwd?):/i.test(t.subject) ? t.subject : (isF ? 'Fwd: ' : 'Re: ') + t.subject;
   const saveNow = () => { clearTimeout(tmr); tmr = 0; if (r.closed || !touched) return savingP; const body = { accountId: t.accountId, to: [...to], cc: [...cc], bcc: [...bcc], subject: subj, html: ed.innerHTML, threadId: t.id, replyMode: r.mode, mid: r.mid || '' };
     savingP = savingP.then(async () => { if (r.closed) return; const d = await api('/mailbox/drafts', { method: 'POST', body: { ...body, id: dId } }); dId = d.id; draftCache(d); }).catch(() => {}); return savingP; };
-  const dropDraft = () => { r.closed = true; clearTimeout(tmr); return savingP.then(() => { if (dId) return api('/mailbox/drafts/' + dId, { method: 'DELETE' }).then(() => { S.mail.drafts = S.mail.drafts.filter(x => x.id !== dId); if (S.view === 'mail' && $('#grail')) gmRail(); }); }).catch(() => {}); };
+  const dropDraft = () => { r.closed = true; clearTimeout(tmr); if (dId) S.mail.drafts = (S.mail.drafts || []).filter(x => x.id !== dId); return savingP.then(() => { if (dId) return api('/mailbox/drafts/' + dId, { method: 'DELETE' }).then(() => { S.mail.drafts = S.mail.drafts.filter(x => x.id !== dId); if (S.view === 'mail' && $('#grail')) gmRail(); }); }).catch(() => {}); };
   r.flush = saveNow; ed.addEventListener('input', () => { touched = true; clearTimeout(tmr); tmr = setTimeout(saveNow, 1500); });
   $('#rdis').onclick = () => { dropDraft(); replyClose(); };
   const send = async () => {
     if (S.mail.up) return toast('A large file is still uploading — wait until it finishes', true);
-    toBox.flush(); ccBox.flush(); bcBox.flush(); const b = $('#rsend'); if (!plain(ed) && !isF) return toast('The message is empty', true);
-    b.disabled = true; b.textContent = 'Sending…'; clearTimeout(tmr);
-    try { const sent = await api(`/mailbox/${t.id}/reply`, { method: 'POST', body: { text: plain(ed) || '(forwarded)', html: ed.innerHTML, replyAll: false, forward: isF, copyHandler: isF ? !!($('#rcopy') && $('#rcopy').checked) : undefined, to: to.join(','), cc: cc.join(','), bcc: bcc.join(','), attachments: files } }); qts.forEach(id => api('/quotes/' + id + '/marksent', { method: 'POST', body: { to: [...to, ...cc].join(', ') } }).catch(() => {})); dropDraft(); S.mail.reply = null; const hc = sent && sent.handlerCopy; toast(isF ? (hc ? (hc.emailed ? `Forwarded — a copy was emailed to ${hc.name}${hc.org ? ' (' + hc.org + ')' : ''}` : `Forwarded — ${hc.name} can now see it in Mail (add their email in Team to also email a copy)`) : 'Message forwarded') : 'Message sent'); openMail(t.id); }
-    catch (err) { toast(err.message, true); b.disabled = false; b.textContent = 'Send'; }
+    if (r.sending) return; toBox.flush(); ccBox.flush(); bcBox.flush(); const b = $('#rsend'); if (!plain(ed) && !isF) return toast('The message is empty', true);
+    r.sending = true; b.disabled = true; b.textContent = 'Sending…'; clearTimeout(tmr);
+    try { const sent = await api(`/mailbox/${t.id}/reply`, { method: 'POST', body: { text: plain(ed) || '(forwarded)', html: ed.innerHTML, replyAll: false, forward: isF, copyHandler: isF ? !!($('#rcopy') && $('#rcopy').checked) : undefined, to: to.join(','), cc: cc.join(','), bcc: bcc.join(','), attachments: files } }); qts.forEach(id => api((String(id).startsWith('erp:') ? '/erpquotes/' + String(id).slice(4) : '/quotes/' + id) + '/marksent', { method: 'POST', body: { to: [...to, ...cc].join(', ') } }).catch(() => {})); S.mail.reply = null; await dropDraft(); const hc = sent && sent.handlerCopy; toast(isF ? (hc ? (hc.emailed ? `Forwarded — a copy was emailed to ${hc.name}${hc.org ? ' (' + hc.org + ')' : ''}` : `Forwarded — ${hc.name} can now see it in Mail (add their email in Team to also email a copy)`) : 'Message forwarded') : 'Message sent'); openMail(t.id); }
+    catch (err) { r.sending = false; toast(err.message, true); b.disabled = false; b.textContent = 'Send'; }
   };
   $('#rsend').onclick = send; ed.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') send(); };
   if (!r.auto) setTimeout(() => $('#rbox') && $('#rbox').scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 30);
@@ -1044,7 +1068,7 @@ function compose(pre = {}) {
 }
 function cwSave(c, ed) {
   const html = ed ? ed.innerHTML : c.html, body = { accountId: c.from, to: [...c.to], cc: [...c.cc], bcc: [...c.bcc], subject: c.subject, html };
-  c.saveP = (c.saveP || Promise.resolve()).then(async () => { if (c.dead) return; const d = await api('/mailbox/drafts', { method: 'POST', body: { ...body, id: c.draftId } }); c.draftId = d.id; draftCache(d); }).catch(() => {});
+  c.saveP = (c.saveP || Promise.resolve()).then(async () => { if (c.dead || (c.sending && !c.closing)) return; const d = await api('/mailbox/drafts', { method: 'POST', body: { ...body, id: c.draftId } }); c.draftId = d.id; draftCache(d); }).catch(() => {});
   return c.saveP;
 }
 async function cwClose(force, discard) {
@@ -1073,7 +1097,7 @@ function cwDraw(focus) {
       <div class="cw-drop" id="cwdrop">Drop files here to attach</div>${rteBar()}
       <div class="rfoot"><div class="split"><button class="btn primary sendb" id="cws">Send</button><button class="btn primary sch" id="cwsch" title="More send options">${ic('chevD')}</button></div><label class="ib" title="Attach files">${ic('clip')}<input type="file" id="cwfi" multiple hidden></label><button type="button" class="ib" id="cwq" title="Attach a quotation (adds the PDF, the company's email and a short message)" style="width:auto;padding:0 10px;gap:6px;display:inline-flex;align-items:center;font-size:12.5px;font-weight:600">${ic('doc')} Quotation</button><span class="hint">Ctrl+Enter to send</span><span class="sp"></span><button class="ib" id="cwd" title="Discard draft">${ic('trash')}</button></div></div>`;
   const ed = $('#cwed'); rteWire(w, ed);
-  const auto = () => { clearTimeout(c.auto); c.auto = setTimeout(() => { if (S.mail.cw !== c || c.dead) return; const e2 = $('#cwed'); if (c.to.length || c.subject || (e2 && plain(e2))) cwSave(c, e2); }, 1500); };
+  const auto = () => { clearTimeout(c.auto); c.auto = setTimeout(() => { if (S.mail.cw !== c || c.dead || c.sending) return; const e2 = $('#cwed'); if (c.to.length || c.subject || (e2 && plain(e2))) cwSave(c, e2); }, 1500); };
   const grp = {}, to = chipField('to', c.to, auto, grp), cc = chipField('cc', c.cc, auto, grp), bc = chipField('bcc', c.bcc, auto, grp); ed.addEventListener('input', auto); $('#cwto').appendChild(to); $('#cwcc2').appendChild(cc); $('#cwbc2').appendChild(bc);
   $('#cwsub').oninput = e => { c.subject = e.target.value; $('b', $('#cwh')).textContent = c.subject || 'New Message'; auto(); };
   if ($('#cwf')) { $('#cwf').onchange = e => { c.from = e.target.value; star(); };
@@ -1107,11 +1131,12 @@ function cwDraw(focus) {
     gmenu(e.currentTarget, [{ t: 'Tomorrow morning — 8:00', f: () => later(at(1, 8)) }, { t: 'Tomorrow afternoon — 1:00 PM', f: () => later(at(1, 13)) }, { t: 'Monday morning — 8:00', f: () => later(mon) }, '-', { t: 'Pick date & time…', f: () => { const d = new Date(Date.now() + 36e5); d.setMinutes(0, 0, 0); const v = new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); modal(`<h3>Schedule send</h3><div class="field"><label>Send at</label><input type="datetime-local" id="sat" value="${v}"></div><div class="acts"><button class="btn" id="cx">Cancel</button><button class="btn primary" id="ok">Schedule</button></div>`, (bg, close) => { $('#cx', bg).onclick = close; $('#ok', bg).onclick = () => { const t = new Date($('#sat', bg).value).getTime(); close(); later(t); }; }); } }]);
   };
   const send = async () => {
-    if (!check()) return; const bad = [...c.to, ...c.cc, ...c.bcc].find(x => !MAIL_RE.test(x));
-    if (!c.subject.trim() && !await gconfirm('Send this message without a subject?')) return;
+    if (c.sending || c.dead) return; // one click / Ctrl+Enter = one mail, never twice
+    if (!check()) return; c.sending = true; clearTimeout(c.auto); const bad = [...c.to, ...c.cc, ...c.bcc].find(x => !MAIL_RE.test(x));
+    if (!c.subject.trim() && !await gconfirm('Send this message without a subject?')) { c.sending = false; return; }
     const b = $('#cws'); b.disabled = true; b.textContent = 'Sending…';
-    try { await api('/mailbox/new', { method: 'POST', body: { accountId: c.from, to: c.to, cc: c.cc, bcc: c.bcc, subject: c.subject, text: plain(ed) || '(attachment)', html: ed.innerHTML, attachments: c.files } }); (c.qts || []).forEach(id => api('/quotes/' + id + '/marksent', { method: 'POST', body: { to: [...c.to, ...c.cc].join(', ') } }).catch(() => {})); cwClose(true); toast('Message sent'); }
-    catch (err) { toast(err.message, true); b.disabled = false; b.textContent = 'Send'; }
+    try { await api('/mailbox/new', { method: 'POST', body: { accountId: c.from, to: c.to, cc: c.cc, bcc: c.bcc, subject: c.subject, text: plain(ed) || '(attachment)', html: ed.innerHTML, attachments: c.files } }); (c.qts || []).forEach(id => api((String(id).startsWith('erp:') ? '/erpquotes/' + String(id).slice(4) : '/quotes/' + id) + '/marksent', { method: 'POST', body: { to: [...c.to, ...c.cc].join(', ') } }).catch(() => {})); cwClose(true); toast('Message sent'); }
+    catch (err) { c.sending = false; toast(err.message, true); b.disabled = false; b.textContent = 'Send'; }
   };
   $('#cws').onclick = send; ed.onkeydown = e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') send(); };
   if (focus) to.querySelector('input').focus();
@@ -1256,7 +1281,7 @@ document.addEventListener('keydown', e => {
     case 'l': kbAct('label'); break;
     case 'r': kbReply('reply'); break;
     case 'a': kbReply('all'); break;
-    case 'f': kbReply('fwd'); break;
+    case 'f': if (canFwd()) kbReply('fwd'); break;
     case 'N': mreload().then(() => toast('Mail refreshed')).catch(x => toast(x.message, true)); break;
     case '[': case ']': if (inThread) { const d = k === '[' ? -1 : 1, vis = visible(), i = vis.findIndex(x => x.id === S.mail.sel), nx = vis[i + d]; tdo([S.mail.sel], S.mail.folder === 'done' ? 'reopen' : 'archive').then(() => nx && mthread(nx.id) && openMail(nx.id)); } else hit = false; break;
     case 'Escape': if (inThread) { S.mail.sel = null; gmRender(); } else if (S.mail.chk.size) { S.mail.chk.clear(); gmList(); } else if (S.mail.cur) kbCursor(''); else hit = false; break;
@@ -1309,7 +1334,13 @@ async function mailSettings() {
       <div class="row"><button class="btn sm" data-sy="${a.id}">Sync</button><button class="btn sm" data-ed="${a.id}">Edit</button><button class="btn sm ghost danger" data-rm="${a.id}">${ic('trash')}</button></div></div></div>`).join('') || '<div class="hint">No mailbox yet.</div>'}
     <h4 style="margin:18px 0 4px;font-size:14px">What team members can do</h4><p class="hint" style="margin-bottom:6px">Like Gmail: each person's filters only touch their own conversations. Your routing rules (funnel button) stay yours.</p>
     ${[['showGmailLabels', 'Show the original Gmail labels in the team section (untick: members only see labels they make themselves, and filter their mail with those)'], ['filters', 'Create their own filters (search options → Create filter)'], ['createLabels', 'Create new labels and use them in filters'], ['deleteLabels', 'Delete labels']].map(([k, l]) => `<label class="fchk"><input type="checkbox" data-pm="${k}" ${perms[k] ? 'checked' : ''}> <span>${l}</span></label>`).join('')}
+    <h4 style="margin:14px 0 4px;font-size:14px">Who can forward mail</h4><p class="hint" style="margin-bottom:6px">Only the people you pick see the Forward button and can forward. You (admin) always can.</p>
+    <label class="fchk"><input type="radio" name="fwm" value="all" ${!perms.forward || perms.forward.all !== false ? 'checked' : ''}> <span>Every team member</span></label>
+    <label class="fchk"><input type="radio" name="fwm" value="some" ${perms.forward && perms.forward.all === false ? 'checked' : ''}> <span>Only these members:</span></label>
+    <div id="fwl" style="margin:2px 0 0 26px;${perms.forward && perms.forward.all === false ? '' : 'opacity:.45'}">${(S.agents || []).filter(x => x.role !== 'admin').map(x => `<label class="fchk"><input type="checkbox" data-fw="${esc(x.id)}" ${perms.forward && (perms.forward.ids || []).includes(x.id) ? 'checked' : ''}> <span>${esc(x.name)}</span></label>`).join('') || '<div class="hint">No team members yet.</div>'}</div>
     <div class="acts"><button class="btn" id="cx">Close</button><button class="btn primary" id="ad">${ic('plus')} Add Gmail address</button></div>`, (bg, close) => {
+    const fwSave = async () => { const all = $('input[name=fwm]:checked', bg).value === 'all', ids = $$('[data-fw]:checked', bg).map(x => x.dataset.fw); $('#fwl', bg).style.opacity = all ? '.45' : ''; try { const r = await api('/mailbox/perms', { method: 'PUT', body: { forward: { all, ids } } }); S.mail.perms = r.perms; toast('Saved'); } catch (err) { toast(err.message, true); } };
+    bg.addEventListener('change', e => { if (e.target.closest('[data-fw],[name=fwm]')) fwSave(); });
     bg.onchange = async e => { const c = e.target.closest('[data-pm]'); if (!c) return; try { const r = await api('/mailbox/perms', { method: 'PUT', body: { [c.dataset.pm]: c.checked } }); S.mail.perms = r.perms; toast('Saved'); } catch (err) { toast(err.message, true); c.checked = !c.checked; } };
     $('#cx', bg).onclick = () => { close(); viewMail(); }; $('#ad', bg).onclick = () => { close(); accountForm(null); };
     bg.onclick = async e => {
@@ -1533,7 +1564,7 @@ async function pdfView(b, it, alive) {
 let printing = false;
 // Where a print job is drawn: a pop-up window when the app lets one open, otherwise a hidden frame inside this same window. Native / embedded shells
 // (the installed Windows app) block pop-ups, so without the frame Print would never work there. Both give back an object with document / print() / addEventListener.
-function printHost(width, height) {
+function printHost(width, height) {   // (replaced just below by a version with the light print layer)
   document.querySelectorAll('iframe.print-host').forEach(f => f.remove()); // a frame left by an earlier print
   let w = null; try { w = window.open('', '_blank', 'width=' + (width || 900) + ',height=' + (height || 700)); } catch {}
   // The installed Windows app (Nativefier) replaces window.open with a stand-in: it only collects what is written to it and shows it in an overlay on
@@ -1544,6 +1575,10 @@ function printHost(width, height) {
   document.body.appendChild(fr);
   return { w: fr.contentWindow, frame: fr, stub: false, close() { fr.remove(); } };
 }
+// Every print window gets a light print layer: no shadows / blur / background pictures, and big pictures are shrunk to what a printer can use (about 150 dpi on A4) right before printing. Smaller jobs reach the printer sooner.
+const PRINT_LITE = '<style media="print">*{box-shadow:none!important;text-shadow:none!important;filter:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;animation:none!important;transition:none!important}body,html{background-image:none!important}</style><script>addEventListener("beforeprint",function(){try{[].forEach.call(document.images,function(im){if(!im.complete||im.dataset.lite||!im.naturalWidth||im.naturalWidth<1300||/^data:image\\/svg/.test(im.src))return;var k=1240/im.naturalWidth,c=document.createElement("canvas");c.width=1240;c.height=Math.round(im.naturalHeight*k);var g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height);im.dataset.lite=1;im.src=c.toDataURL("image/jpeg",0.8)})}catch(e){}})<\/script>';
+const printLiteHost = h => { try { const w = h.w; if (!h.stub && w && w.document && !w.document.__lite) { const dw = w.document.write.bind(w.document); w.document.write = html => dw(typeof html === 'string' && /<\/head>/i.test(html) ? html.replace(/<\/head>/i, PRINT_LITE + '</head>') : html); w.document.__lite = 1; } } catch (e) { } return h; };
+const printHostRaw = printHost; printHost = (a, b) => printLiteHost(printHostRaw(a, b));
 window.printHost = printHost;
 // ---------- print an email like a real email (Gmail style): a clean white page with the subject, then every message with who / when / to, the full body and its attachment list ----------
 let printingMail = false;
@@ -1626,12 +1661,12 @@ async function printPdf(doc, it, opt) {
   const urls = [];
   try {
     const first = await doc.getPage(1);
-    const sc = opt.pages.length > 30 ? 2.5 : opt.pages.length > 10 ? 3 : 4; // ~180 - 290 dpi
+    const sc = opt.pages.length > 30 ? 1.5 : opt.pages.length > 10 ? 1.8 : 2.2; // ~110 - 160 dpi: sharp enough to read, a fraction of the size in the print queue
     for (const n of opt.pages) {
       const pg = n === 1 ? first : await doc.getPage(n), vp = pg.getViewport({ scale: sc }), c = document.createElement('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height);
       const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
       await pg.render({ canvasContext: g, viewport: vp }).promise;
-      const blob = await new Promise(ok => c.toBlob(ok, 'image/png')); c.width = c.height = 0;
+      const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.8)); c.width = c.height = 0;   // JPEG instead of PNG: about 10x smaller, so the job reaches the printer quickly
       urls.push(URL.createObjectURL(blob));
     }
     if (!w || w.closed) throw new Error('print window blocked');
@@ -1870,12 +1905,12 @@ function poFields(r) {
     const k = poFk(l); if (!k || seen.has(k)) return; seen.add(k); out.push([l, v, url || (/^https?:\/\//i.test(v) ? v : '')]);
   };
   add('PO No', r.po || r.orderId); add('P.R No', r.pr); add('Company', r.organization || r.company); add('Customer', r.customer); add('Status', r.status);
-  add('CN No', r.cn); add('Courier', r.courier); add('Track link', r.trackUrl, r.trackUrl); add('Order date', r.day); add('Dispatch date', r.dispatchDay);
+  add('CN No', r.cn); add('Courier', r.courier); add('Track link', r.trackUrl, r.trackUrl); add('Order date', r.day); add('Dispatch date', r.dispatchDay); add('Parcels', r.parcelCount || (r.parcels && r.parcels.length > 1 ? r.parcels.length : ''));
   for (const [l, v] of r.sheet || []) add(l, v);
   return out;
 }
-const PO_STD = ['PO No', 'P.R No', 'Company', 'Customer', 'Status', 'CN No', 'Courier', 'Track link', 'Order date', 'Dispatch date'];
-const PO_DEF = /^(po|pr|cn|courier|tracklink|dc|dispatchdate|status|company|branch\w*|nofpackages|packages|req)$/;
+const PO_STD = ['PO No', 'P.R No', 'Company', 'Customer', 'Status', 'CN No', 'Courier', 'Track link', 'Order date', 'Dispatch date', 'Parcels'];
+const PO_DEF = /^(po|pr|cn|courier|tracklink|dc|dispatchdate|status|company|branch\w*|nofpackages|packages|parcels?|parcelcount|nofparcels?|req)$/;
 const poKey = () => 'poFields:' + (S.me ? S.me.id : '');
 function poCfg() { try { const c = JSON.parse(localStorage.getItem(poKey()) || 'null'); if (c && Array.isArray(c.sel)) return { sel: c.sel, layout: c.layout || 'auto', title: c.title !== false }; } catch (e) { } return { sel: null, layout: 'auto', title: true }; }
 const poSave = c => { try { localStorage.setItem(poKey(), JSON.stringify(c)); } catch (e) { } };

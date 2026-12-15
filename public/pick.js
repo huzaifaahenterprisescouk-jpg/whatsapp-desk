@@ -15,6 +15,7 @@ function mailContacts() {
     const o = out.get(email); if (o) { o.w += w; if (!o.name && name) o.name = name; return; }
     out.set(email, { email, name: name || '', tag, w });
   };
+  ((S.mailBook && S.mailBook.list) || []).forEach(c => put(c.email, c.name, 'Contact', 3000));
   (S.agents || []).forEach(a => a.email && put(a.email, a.name, 'Team', 1000));
   (S.orgs || []).forEach(o => (o.emails || []).forEach(e => put(e, o.name, 'Organization', 500)));
   ((S.mail && S.mail.threads) || []).forEach(t => { if (t.whoEmail && !AUTO_RE.test(t.whoEmail)) put(t.whoEmail, t.who, 'Recent', 1 + (t.count || 1)); });

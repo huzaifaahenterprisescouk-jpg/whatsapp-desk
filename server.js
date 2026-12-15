@@ -144,6 +144,13 @@ setInterval(() => { for (const c of clients) c.write(': ping\n\n'); }, 25000);
 async function api(req, res, url) {
   const p = url.pathname, m = req.method;
   // the ERP calls these with its API key (Integrations page), not with a person's sign-in
+  if (p.startsWith('/api/gpu/')) {   // the PC's graphics-card worker (its own token, not a person's sign-in)
+    const g = require('./lib/gpujobs'); if (!g.keyOk(req)) return json(res, 401, { error: 'Missing or wrong worker token.' }); g.touch(req.headers['x-worker']); let gm;
+    if (p === '/api/gpu/next' && m === 'GET') { const j = await g.next(20000); return json(res, 200, { job: j }); }
+    if ((gm = p.match(/^\/api\/gpu\/result\/(\w+)$/)) && m === 'POST') { let buf; try { buf = await readBody(req, 200e6); } catch { return json(res, 413, { error: 'Video too large' }); } try { if (buf.length < 1000) throw new Error('Empty video'); g.finish(gm[1], buf); return json(res, 200, { ok: true }); } catch (e) { return json(res, 400, { error: e.message }); } }
+    if ((gm = p.match(/^\/api\/gpu\/fail\/(\w+)$/)) && m === 'POST') { const b = await readJson(req).catch(() => ({})); g.failJob(gm[1], b.error); return json(res, 200, { ok: true }); }
+    return json(res, 404, { error: 'Not found' });
+  }
   if (p === '/api/erp/push' && m === 'POST') {
     if (!erp.keyOk(req)) return json(res, 401, { error: 'Missing or wrong API key. Send it as "Authorization: Bearer <key>" or "X-API-Key: <key>".' });
     try { return json(res, 200, erp.receive(await readJson(req, 30e6))); } catch (e) { return json(res, 400, { error: e.message }); }
@@ -206,12 +213,12 @@ async function api(req, res, url) {
     return json(res, 200, { ok: true, phone: d });
   }
   let mt;
-  if ((mt = p.match(/^\/api\/conversations\/(\d+)\/(messages|send|send-media|delete-messages|forward|assign|resolve|read|reopen|suggest|ai-draft|ai-ask)$/))) {
+  if ((mt = p.match(/^\/api\/conversations\/(\d+)\/(messages|send|send-media|delete-messages|forward|star|assign|resolve|read|reopen|suggest|ai-draft|ai-ask)$/))) {
     const phone = mt[1], act = mt[2], conv = db.conversations[phone];
     if (!conv || !canSeeConv(me, conv)) return json(res, 404, { error: 'Conversation not found' });
     // WhatsApp groups: the assigned team member may only read, send messages / files / voice notes and start the voice call.
     // Assigning, resolving, deleting, forwarding and the AI helper are for the administrator.
-    if (conv.isGroup && !admin && !['messages', 'send', 'send-media', 'read'].includes(act)) return json(res, 403, { error: 'Only an administrator can do this in a WhatsApp group. You can chat and call in it.' });
+    if (conv.isGroup && !admin && !['messages', 'send', 'send-media', 'read', 'star'].includes(act)) return json(res, 403, { error: 'Only an administrator can do this in a WhatsApp group. You can chat and call in it.' });
     if (conv.isGroup && act === 'messages') return json(res, 200, { messages: db.messages.filter(x => x.phone === phone).slice(-300), orders: [], suggestion: null, handler: null });
     if (conv.isGroup && act === 'suggest') return json(res, 200, { suggestion: null });
     if (act === 'messages') return json(res, 200, { messages: db.messages.filter(x => x.phone === phone).slice(-300), orders: orders.findByPhone(phone), suggestion: track.suggestion(conv), handler: conv.orgName ? track.handlerOf(conv.orgName) : null });
@@ -238,6 +245,7 @@ async function api(req, res, url) {
       if (!admin && mine.some(x => x.dir !== 'out')) return json(res, 403, { error: 'Only an administrator can delete messages received from customers.' });
       return json(res, 200, { deleted: bot.deleteMessages(phone, mine.map(x => x.id)) });
     }
+    if (act === 'star' && m === 'POST') { const b = await readJson(req), ids = new Set((Array.isArray(b.ids) ? b.ids : []).map(String)); let n = 0; for (const x of db.messages) if (x.phone === phone && ids.has(x.id)) { if (b.on) x.starred = true; else delete x.starred; n++; } store.save(); return json(res, 200, { starred: n }); }
     if (act === 'forward' && m === 'POST') {
       const b = await readJson(req), to = (Array.isArray(b.to) ? b.to : []).map(String).filter(t => t !== phone && db.conversations[t] && canSeeConv(me, db.conversations[t]));
       if (!to.length || !Array.isArray(b.ids) || !b.ids.length) return json(res, 400, { error: 'Choose the messages and at least one chat' });
@@ -769,6 +777,7 @@ async function api(req, res, url) {
       let mq = /^\/api\/erpquotes\/([\d:]+)\.pdf$/.exec(p);
       if (mq && m === 'GET') { const r = await link.pdf(mq[1]), dl = url.searchParams.get('download') === '1'; res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': r.buf.length, 'Content-Disposition': `${dl ? 'attachment' : 'inline'}; filename="${r.name}"`, 'Cache-Control': 'no-store' }); return res.end(r.buf); }
       mq = /^\/api\/erpquotes\/([\d:]+)$/.exec(p); if (mq && m === 'GET') { const q = link.getQuote(mq[1]); return q ? json(res, 200, q) : json(res, 404, { error: 'Not found' }); }
+      mq = /^\/api\/erpquotes\/([\d:]+)\/marksent$/.exec(p); if (mq && m === 'POST') { const b = await readJson(req); return json(res, 200, link.markSent(mq[1], { ...b, by: me.name })); }
       mq = /^\/api\/erpquotes\/([\d:]+)\/mail$/.exec(p); if (mq && m === 'POST') { const b = await readJson(req); return json(res, 200, await link.mail(mq[1], { ...b, by: me.name })); }
       let md = /^\/api\/erpdoc\/([^/]+)\/(bill|dc)\.pdf$/.exec(p);
       if (md && m === 'GET') { const r = await link.erpDoc(decodeURIComponent(md[1]), md[2]); res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Length': r.buf.length, 'Content-Disposition': `inline; filename="${r.name}"`, 'Cache-Control': 'no-store' }); return res.end(r.buf); }
@@ -951,7 +960,8 @@ async function api(req, res, url) {
       if (asub === '' && m === 'PUT') { try { return json(res, 200, an.setConfig(await readJson(req))); } catch (e) { return E(e); } }
       if (asub === '/key' && m === 'PUT') { try { const b = await readJson(req); if (!String(b.key || '').trim()) throw new Error('Paste the key first.'); require('./lib/ai').setKey(b.provider, b.key); return json(res, 200, an.status()); } catch (e) { return E(e); } }
       if (asub === '/series' && m === 'POST') { try { const b = await readJson(req); await an.createSeries({ reset: !!b.reset }); return json(res, 200, an.status()); } catch (e) { return E(e); } }
-      if (asub === '/run' && m === 'POST') { try { await readJson(req); await an.runNow(); return json(res, 200, an.status()); } catch (e) { return E(e); } }
+      if (asub === '/run' && m === 'POST') { try { await readJson(req); if (an.slowEngine()) { an.runBackground(); return json(res, 200, an.status()); } await an.runNow(); return json(res, 200, an.status()); } catch (e) { return E(e); } }
+      if (asub === '/gpu-token' && m === 'POST') { if (me.role !== 'admin') return json(res, 403, { error: 'Admin only' }); await readJson(req); const t = require('./lib/gpujobs').newToken(); return json(res, 200, { token: t, ...an.status() }); }
       if (asub === '/times' && m === 'POST') { try { await readJson(req); return json(res, 200, await an.suggestTimes()); } catch (e) { return E(e); } }
       if ((am = asub.match(/^\/done\/([a-z0-9_-]+)$/)) && m === 'POST') { try { await readJson(req); return json(res, 200, an.markDone(am[1])); } catch (e) { return E(e); } }
       if ((am = asub.match(/^\/post\/([a-z0-9_-]+)$/)) && m === 'POST') { try { await readJson(req); return json(res, 200, await an.postNow(am[1])); } catch (e) { return E(e); } }
@@ -1147,6 +1157,20 @@ async function api(req, res, url) {
     res.writeHead(200, { 'Content-Type': ext === 'pdf' ? 'application/pdf' : 'application/octet-stream', 'Content-Disposition': `attachment; filename="${String(f.name).replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'X-Content-Type-Options': 'nosniff', 'Content-Length': fs.statSync(f.path).size }); return fs.createReadStream(f.path).pipe(res);
   }
   if (m === 'GET' && (mt = p.match(/^\/api\/mailbox\/(\w+)\/html\/([\w.\-]+)$/))) { const t = inbox.get(mt[1], me); if (!t) return json(res, 404, { error: 'Email not found (or it belongs to someone else)' }); return json(res, 200, { html: inbox.messageHtml(t, mt[2]) }); }   // the formatted body of ONE message
+  if (p === '/api/mailbook' || (mt = p.match(/^\/api\/mailbook\/(\w+)$/))) {   // shared address book for e-mail
+    const bk = store.db.mailBook = store.db.mailBook || [];
+    if (m === 'GET') return json(res, 200, { contacts: bk });
+    if (m === 'DELETE' && mt) { const i = bk.findIndex(x => x.id === mt[1]); if (i < 0) return json(res, 404, { error: 'Contact not found' }); bk.splice(i, 1); store.save(); return json(res, 200, { ok: true }); }
+    if (m === 'POST' && p === '/api/mailbook') {
+      const b = await readJson(req), name = String(b.name || '').trim().slice(0, 120), email = String(b.email || '').trim().toLowerCase().slice(0, 200);
+      if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json(res, 400, { error: 'Write the name and a correct e-mail address' });
+      const f = { name, email, company: String(b.company || '').trim().slice(0, 120), phone: String(b.phone || '').trim().slice(0, 40), note: String(b.note || '').trim().slice(0, 300) };
+      const dup = bk.find(x => x.email === email && x.id !== b.id); if (dup) return json(res, 400, { error: email + ' is already saved as ' + dup.name });
+      let c = b.id && bk.find(x => x.id === b.id); if (c) Object.assign(c, f); else { c = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ...f, by: me.name, at: Date.now() }; bk.push(c); }
+      store.save(); return json(res, 200, c);
+    }
+    return json(res, 405, { error: 'Not allowed' });
+  }
   if ((mt = p.match(/^\/api\/mailbox\/(\w+)(?:\/(reply|read|unread|star|resolve|reopen|assign|label|important|trash|delmsg|restore|spam|purge))?$/))) {
     const t = inbox.get(mt[1], me); if (!t && !mt[2] && m === 'GET') { const ar = inbox.archived(mt[1], me); if (ar) return json(res, 200, ar); }
     if (!t) return json(res, 404, { error: 'Email not found (or it belongs to someone else)' });
@@ -1154,6 +1178,12 @@ async function api(req, res, url) {
     if (m === 'POST') {
       const b = await readJson(req, 90e6);
       try {
+        if (mt[2] === 'reply' && b.forward && !inbox.canForward(me)) return json(res, 403, { error: 'Forwarding mail is not switched on for you. Ask the admin.' });
+        if (mt[2] === 'reply' && b.forward && b.to && String(b.to).split(/[\s,;]+/).filter(Boolean).length > 1) {   // forward to several people: one separate mail for each, the others are not shown; only the Cc / Bcc you wrote go along
+          const list = [...new Set(String(b.to).split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean))], sp = x => x ? String(x).split(/[\s,;]+/).map(y => y.trim().toLowerCase()).filter(Boolean) : undefined; let last = null;
+          for (let i = 0; i < list.length; i++) last = await inbox.send(t, me, { background: true, text: b.text, html: b.html, forward: true, copyHandler: i === 0 && b.copyHandler !== false, to: [list[i]], cc: sp(b.cc), bcc: sp(b.bcc), attachments: b.attachments ? JSON.parse(JSON.stringify(b.attachments)) : b.attachments });
+          return json(res, 200, { ...(last || {}), separate: list.length });
+        }
         if (mt[2] === 'reply') return json(res, 200, await inbox.send(t, me, { background: true, text: b.text, html: b.html, replyAll: !!b.replyAll, forward: !!b.forward, copyHandler: b.copyHandler !== false, to: b.to ? String(b.to).split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean) : undefined, cc: b.cc ? String(b.cc).split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean) : undefined, bcc: b.bcc ? String(b.bcc).split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean) : undefined, attachments: b.attachments }));
         if (mt[2] === 'assign' && !admin && t.agentId !== me.id) return json(res, 403, { error: 'Only the owner can hand this over' });
         return json(res, 200, { ok: true, ...(await inbox.act(t, me, mt[2], b)) });

@@ -398,7 +398,7 @@ function renderThreadHead() {
   afterHead(c);
 }
 // chat text: web addresses become clickable links and *bold* shows bold, like in WhatsApp
-const rich = t => esc(t).replace(/(https?:\/\/[^\s<]+?)([.,;:!?)\]]*)(?=\s|$)/g, (_, u, tail) => `<a href="${u}" target="_blank" rel="noopener" style="color:#0a66c2;text-decoration:underline;word-break:break-all">${u}</a>${tail}`).replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,!?:])/g, '$1<b>$2</b>');
+const rich = t => esc(t).replace(/(https?:\/\/[^\s<]+?)([.,;:!?)\]]*)(?=\s|$)/g, (_, u, tail) => `<a href="${u}" target="_blank" rel="noopener" style="color:#0a66c2;text-decoration:underline;word-break:break-all">${u}</a>${tail}`).replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,!?:])/g, '$1<b>$2</b>').replace(/(^|\n)&gt; ([^\n]*)\n*/g, '$1<span class="qt">$2</span>');   // "> text" = the message that was answered (Reply)
 function bubble(m, sim) {
   if (m.dir === 'sys') return `<div class="sys">${esc(m.text)}</div>`;
   const out = m.dir === 'out';
