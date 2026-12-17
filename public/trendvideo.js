@@ -10,9 +10,10 @@ function tvDraw() {
   const t = TV, pane = $('#so-pane'), tok = 'token=' + encodeURIComponent(S.token);
   const warn = [!t.ffmpeg && 'ffmpeg is not installed on this server, so videos cannot be made (the Docker image has it).', !t.aiReady && 'No AI key yet: add a Gemini (free) or Claude key in Settings → AI assistant.', !t.connected.length && 'No connected platform yet (Platforms &amp; automation). Videos will not be posted anywhere.'].filter(Boolean);
   const times = (t.times || []).join(', ');
-  pane.innerHTML = `${warn.length ? `<div class="notice" style="margin-bottom:12px">${warn.map(x => '• ' + x).join('<br>')}</div>` : ''}
+  pane.innerHTML = `<div class="an-hero"><div class="an-hero-t"><div class="an-hero-h">Trending videos</div><div class="hint">Short vertical videos from what is trending in your country, made and posted by the desk.</div></div><div class="an-pills"><span class="pill">${t.today}/${t.perDay} today</span>${t.on ? '<span class="pill green">daily posting on</span>' : '<span class="pill">daily posting off</span>'}</div></div>
+  ${warn.length ? `<div class="notice" style="margin-bottom:12px">${warn.map(x => '• ' + x).join('<br>')}</div>` : ''}
   <div class="grid g2" style="align-items:start">
-   <div class="card pad"><div class="h3">Set once</div>
+   <div class="card pad an-card"><div class="an-step"><span>1</span> Set once</div>
     <div class="field"><label>Country</label><select id="tv-co"><option value="">Choose…</option>${Object.entries(t.countries).map(([k, v]) => `<option value="${k}" ${t.country === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></div>
     <div class="field"><label>City</label><input id="tv-city" value="${esc(t.city)}" placeholder="e.g. Karachi"></div>
     <div class="field"><label>Language of the video text</label><input id="tv-lang" value="${esc(t.language)}" placeholder="English, Roman Urdu, Arabic…"></div>
@@ -24,7 +25,7 @@ function tvDraw() {
     <label class="row" style="gap:8px;margin:6px 0"><input type="checkbox" id="tv-on" ${t.on ? 'checked' : ''}> <b>Make and post videos automatically every day</b></label>
     <div class="row" style="gap:8px"><button class="btn primary" id="tv-save">Save</button><button class="btn" id="tv-run">Make 1 video now</button></div>
     <div class="hint" id="tv-msg" style="margin-top:8px">Today: ${t.today}/${t.perDay} videos made.${t.lastError ? ` <b style="color:var(--red)">${esc(t.lastError)}</b>` : ''}</div></div>
-   <div class="card pad"><div class="h3">Post to</div>
+   <div class="card pad an-card"><div class="an-step"><span>2</span> Post to</div>
     <div class="hint">Only platforms that are connected can be ticked. Nothing ticked = all connected ones.</div>
     <div class="chips" style="margin:8px 0">${t.connected.length ? t.connected.map(p => `<label class="pill"><input type="checkbox" class="tv-pl" value="${p.key}" ${(t.platforms || []).includes(p.key) ? 'checked' : ''}> ${esc(p.label)}</label>`).join(' ') : '<span class="hint">None connected.</span>'}</div>
     <div class="h3" style="margin-top:14px">Audio (the same track in every video)</div>
@@ -33,7 +34,7 @@ function tvDraw() {
     <input type="file" id="tv-file" accept="audio/*" hidden><button class="btn" id="tv-up">Upload audio</button>
     <div class="h3" style="margin-top:14px">Trending now</div><div id="tv-top" class="hint">${t.country ? 'Loading…' : 'Choose a country first.'}</div></div>
   </div>
-  <div class="card pad" style="margin-top:14px"><div class="h3">Latest videos</div>${tvHist(t.history || [])}</div>`;
+  <div class="card pad an-card" style="margin-top:14px"><div class="an-step"><span>▶</span> Latest videos</div>${tvHist(t.history || [])}</div>`;
   const save = async () => {
     const body = { country: $('#tv-co').value, city: $('#tv-city').value, language: $('#tv-lang').value, style: $('#tv-style').value, perDay: +$('#tv-n').value, times: $('#tv-times').value.split(/[,\s]+/).filter(Boolean), provider: $('#tv-ai').value, extra: $('#tv-extra').value, on: $('#tv-on').checked, platforms: [...pane.querySelectorAll('.tv-pl:checked')].map(x => x.value), audioId: (pane.querySelector('input[name=tv-au]:checked') || {}).value || '' };
     TV = { ...TV, ...(await api('/social/trend', { method: 'PUT', body })) };

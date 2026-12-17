@@ -1,0 +1,54 @@
+/* Depth + motion layer (loaded after app.css): 3D raised buttons that press down, lifted cards, springy tabs, ripple.
+   One identical file for both desks. Everything is switched off for people who asked their system for reduced motion. */
+:root{--d-ease:cubic-bezier(.2,.8,.2,1);--d-dark:color-mix(in srgb,var(--brand) 62%,#000)}
+/* buttons: raised, pressable */
+.btn:not(.ghost){position:relative;overflow:hidden;background-image:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,0) 60%);box-shadow:0 3px 0 var(--line-2),0 8px 14px -6px rgba(16,32,29,.28);transform:translateY(0);transition:transform .14s var(--d-ease),box-shadow .14s var(--d-ease),filter .14s,border-color .15s}
+:root[data-theme="dark"] .btn:not(.ghost){background-image:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,0) 60%);box-shadow:0 3px 0 #0a120f,0 8px 14px -6px rgba(0,0,0,.6)}
+.btn:not(.ghost):hover{transform:translateY(-2px);box-shadow:0 5px 0 var(--line-2),0 14px 18px -8px rgba(16,32,29,.34)}
+.btn:not(.ghost):active{transform:translateY(2px);box-shadow:0 1px 0 var(--line-2),0 2px 4px -2px rgba(16,32,29,.3);transition-duration:.05s}
+.btn.primary{background-image:linear-gradient(180deg,rgba(255,255,255,.32),rgba(255,255,255,0) 55%);box-shadow:0 3px 0 var(--d-dark),0 10px 16px -6px color-mix(in srgb,var(--brand) 55%,transparent)}
+.btn.primary:hover{box-shadow:0 5px 0 var(--d-dark),0 16px 22px -8px color-mix(in srgb,var(--brand) 60%,transparent);filter:none}
+.btn.primary:active{box-shadow:0 1px 0 var(--d-dark),0 2px 4px -2px color-mix(in srgb,var(--brand) 50%,transparent)}
+.btn.sm:not(.ghost){box-shadow:0 2px 0 var(--line-2),0 5px 9px -5px rgba(16,32,29,.25)}
+.btn.sm.primary{box-shadow:0 2px 0 var(--d-dark),0 5px 9px -5px color-mix(in srgb,var(--brand) 50%,transparent)}
+.btn:not(.ghost):focus-visible,.seg button:focus-visible,.an-look:focus-visible{outline:3px solid color-mix(in srgb,var(--brand) 45%,transparent);outline-offset:2px}
+.btn[disabled]{box-shadow:none;transform:none}
+/* ripple (made by depth.js) */
+.rip{position:absolute;border-radius:50%;background:rgba(255,255,255,.55);transform:scale(0);animation:d-rip .6s var(--d-ease) forwards;pointer-events:none}
+@keyframes d-rip{to{transform:scale(1);opacity:0}}
+/* cards: layered depth, soft rise when a section opens */
+.card{box-shadow:0 1px 0 rgba(255,255,255,.7) inset,0 2px 4px rgba(16,32,29,.05),0 14px 30px -16px rgba(16,32,29,.28);transition:box-shadow .25s var(--d-ease),border-color .25s}
+:root[data-theme="dark"] .card{box-shadow:0 1px 0 rgba(255,255,255,.04) inset,0 2px 4px rgba(0,0,0,.35),0 14px 30px -16px rgba(0,0,0,.7)}
+.card:hover{box-shadow:0 1px 0 rgba(255,255,255,.7) inset,0 4px 8px rgba(16,32,29,.07),0 22px 40px -18px rgba(16,32,29,.34)}
+.card.pad>.h3:first-child{display:flex;align-items:center;gap:9px}
+.card.pad>.h3:first-child::before{content:"";width:5px;height:17px;border-radius:4px;background:linear-gradient(180deg,var(--brand),var(--brand-2));box-shadow:0 0 10px color-mix(in srgb,var(--brand) 55%,transparent)}
+@keyframes d-rise{from{opacity:0;transform:translateY(10px) scale(.992)}to{opacity:1;transform:none}}
+#so-pane>*,.page>.card,.page>.grid>.card,main .grid>.card{animation:d-rise .38s var(--d-ease) both}
+#so-pane>*:nth-child(2),main .grid>.card:nth-child(2){animation-delay:.05s}#so-pane>*:nth-child(3),main .grid>.card:nth-child(3){animation-delay:.1s}#so-pane>*:nth-child(4){animation-delay:.15s}
+/* tabs / segmented buttons */
+.seg{box-shadow:inset 0 2px 4px rgba(16,32,29,.1),0 1px 0 rgba(255,255,255,.6)}
+.seg button{position:relative;overflow:hidden;transition:background .2s,color .2s,transform .14s var(--d-ease),box-shadow .2s}
+.seg button:hover:not(.on){background:color-mix(in srgb,var(--brand) 10%,transparent);transform:translateY(-1px)}
+.seg button:active{transform:translateY(1px)}
+.seg button.on{box-shadow:0 2px 0 var(--d-dark),0 6px 10px -4px color-mix(in srgb,var(--brand) 55%,transparent);animation:d-pop .28s var(--d-ease)}
+@keyframes d-pop{0%{transform:scale(.94)}60%{transform:scale(1.04)}100%{transform:scale(1)}}
+/* side menu */
+.nav button{transition:background .18s,transform .18s var(--d-ease),box-shadow .2s}
+.nav button:hover{transform:translateX(4px)}
+.nav button.on{box-shadow:inset 3px 0 0 var(--brand-2),0 8px 18px -10px rgba(0,0,0,.6)}
+.nav button:active{transform:translateX(2px) scale(.985)}
+/* chips, pills, tiles */
+.pill{transition:transform .15s var(--d-ease),box-shadow .15s}
+label.pill:hover,button.pill:hover{transform:translateY(-1px);box-shadow:0 4px 8px -4px rgba(16,32,29,.3)}
+.an-looks{perspective:800px}
+.an-look{transition:transform .22s var(--d-ease),box-shadow .22s,border-color .2s;box-shadow:0 2px 0 var(--line-2),0 8px 14px -8px rgba(16,32,29,.3);transform-style:preserve-3d;overflow:hidden}
+.an-look:hover{transform:translateY(-4px) rotateX(5deg)}
+.an-look:active{transform:translateY(1px)}
+.an-look.on{box-shadow:0 3px 0 var(--d-dark),0 0 0 3px color-mix(in srgb,var(--brand) 25%,transparent),0 14px 22px -10px color-mix(in srgb,var(--brand) 55%,transparent)}
+.an-t1{position:relative;overflow:hidden;box-shadow:0 2px 0 var(--line-2);transition:transform .14s var(--d-ease),box-shadow .14s,background .2s}
+.an-t1:hover{transform:translateY(-1px)}.an-t1:active{transform:translateY(1px);box-shadow:none}
+.an-t1.on{box-shadow:0 2px 0 var(--d-dark)}
+.an-hero{box-shadow:0 1px 0 rgba(255,255,255,.5) inset,0 16px 30px -18px rgba(79,70,229,.45)}
+/* inputs: glow on focus */
+input:not([type=checkbox]):not([type=radio]):focus,select:focus,textarea:focus{box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 25%,transparent);transition:box-shadow .15s}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.btn:not(.ghost):hover,.nav button:hover,.an-look:hover{transform:none}}
