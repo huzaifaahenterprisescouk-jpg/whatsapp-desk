@@ -12,7 +12,7 @@
 // Settings: worker.config.json next to this file, or environment variables.
 const fs = require('fs'), path = require('path'), os = require('os'), { spawn, spawnSync } = require('child_process');
 let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'worker.config.json'), 'utf8')); } catch {}
-const pick = (env, key, d) => (process.env[env] !== undefined ? process.env[env] : cfg[key] !== undefined ? cfg[key] : d);
+const pick = (env, key, d) => (process.env[env] ? process.env[env] : (cfg[key] !== undefined && cfg[key] !== '' && cfg[key] !== null) ? cfg[key] : d);   // empty settings count as not set, so the built-in anime workflows are used
 const C = {
   desk: String(pick('DESK_URL', 'desk', '')).replace(/\/+$/, ''), token: pick('WORKER_TOKEN', 'token', ''),
   backend: pick('BACKEND', 'backend', 'comfy'),                                              // video: comfy | command
