@@ -1,0 +1,13 @@
+{
+  "desk": "https://YOUR-DESK-ADDRESS",
+  "token": "gpu_... (Anime Studio -> Your PC graphics card -> Create the PC token)",
+  "comfy": "http://127.0.0.1:8188",
+  "checkpoint": "sd_xl_base_1.0.safetensors",
+  "workflow": "workflow.json",
+  "imageWorkflow": "image-workflow.json",
+  "voiceCommand": "python voice.py",
+  "musicCommand": "",
+  "ffmpeg": "ffmpeg",
+  "fps": 16,
+  "maxMinutes": 25
+}

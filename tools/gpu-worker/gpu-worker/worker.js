@@ -1,0 +1,145 @@
+#!/usr/bin/env node
+// WhatsApp Desk - PC graphics-card worker. Run this on the PC that has the GPU (Node 18+, no packages needed).
+// It connects OUT to your desk (Hostinger), takes jobs, makes them on this PC and uploads the result. Nothing on the PC is opened to the internet.
+// Jobs it can do (it tells the desk which ones are set up, so the desk only sends what works):
+//   image    picture (character sheet, location, keyframe)   -> ComfyUI "image-workflow.json" or imageCommand
+//   clip     animated shot from a keyframe                   -> ComfyUI "workflow.json" (Wan / LTX ...) or command
+//   voice    one spoken line                                 -> voiceCommand  (Piper, Kokoro, edge-tts ... any text-to-speech)
+//   music    a background score                              -> musicCommand  (ACE-Step, MusicGen ... any generator)
+//   assemble the final film (titles, subtitles, SFX, music)  -> built in, needs ffmpeg on the PC
+//   anim2d   2D cutout animation of a shot (needs Chrome/Edge)   anim3d  3D cartoon animation of a shot (needs Blender, free)
+//   motion   product motion-graphics video, cut on the music's beat -> built in, needs ffmpeg + Playwright (npm install playwright)
+// Settings: worker.config.json next to this file, or environment variables.
+const fs = require('fs'), path = require('path'), os = require('os'), { spawn, spawnSync } = require('child_process');
+let cfg = {}; try { cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'worker.config.json'), 'utf8')); } catch {}
+const pick = (env, key, d) => (process.env[env] !== undefined ? process.env[env] : cfg[key] !== undefined ? cfg[key] : d);
+const C = {
+  desk: String(pick('DESK_URL', 'desk', '')).replace(/\/+$/, ''), token: pick('WORKER_TOKEN', 'token', ''),
+  backend: pick('BACKEND', 'backend', 'comfy'),                                              // video: comfy | command
+  comfy: String(pick('COMFY_URL', 'comfy', 'http://127.0.0.1:8188')).replace(/\/+$/, ''),
+  workflow: path.resolve(__dirname, pick('WORKFLOW', 'workflow', fs.existsSync(path.join(__dirname, 'workflow.json')) ? 'workflow.json' : 'workflows/ltx-video.json')),          // ComfyUI "Save (API Format)" for the VIDEO model, with {{PLACEHOLDERS}}
+  imageWorkflow: path.resolve(__dirname, pick('IMAGE_WORKFLOW', 'imageWorkflow', fs.existsSync(path.join(__dirname, 'image-workflow.json')) ? 'image-workflow.json' : 'workflows/anime-image.json')),
+  command: pick('COMMAND', 'command', ''), imageCommand: pick('IMAGE_COMMAND', 'imageCommand', ''), voiceCommand: pick('VOICE_COMMAND', 'voiceCommand', ''), musicCommand: pick('MUSIC_COMMAND', 'musicCommand', ''),
+  checkpoint: pick('CHECKPOINT', 'checkpoint', 'animagine-xl-3.1.safetensors'), ffmpeg: pick('FFMPEG', 'ffmpeg', 'ffmpeg'), font: pick('FONT', 'font', ''),
+  fps: +pick('FPS', 'fps', 16), maxMinutes: +pick('MAX_MIN', 'maxMinutes', 25),
+};
+if (!C.desk || !C.token) { console.error('Set "desk" (https://your-desk-address) and "token" in worker.config.json (see README.txt).'); process.exit(1); }
+const H = { Authorization: 'Bearer ' + C.token, 'X-Worker': os.hostname() };
+const sleep = ms => new Promise(r => setTimeout(r, ms)), log = (...a) => console.log(new Date().toLocaleTimeString(), ...a);
+const J = async (url, o = {}) => { const r = await fetch(url, o); const t = await r.text(); let j = {}; try { j = JSON.parse(t); } catch {} if (!r.ok) throw new Error(`${r.status} ${(j.error || t).slice(0, 200)}`); return j; };
+const has = f => { try { return fs.existsSync(f); } catch { return false; } };
+const haveFfmpeg = () => { try { return spawnSync(C.ffmpeg, ['-version'], { stdio: 'ignore' }).status === 0; } catch { return false; } };
+const FONTS = ['C:/Windows/Fonts/arialbd.ttf', 'C:/Windows/Fonts/arial.ttf', '/Library/Fonts/Arial Bold.ttf', '/System/Library/Fonts/Supplemental/Arial Bold.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/usr/share/fonts/TTF/DejaVuSans-Bold.ttf', '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf'];
+const font = () => (C.font && has(C.font) ? C.font : FONTS.find(has) || '');
+function capabilities() {
+  const c = [];
+  if (has(C.imageWorkflow) || C.imageCommand) c.push('image');
+  if (C.backend === 'command' ? C.command : has(C.workflow)) c.push('clip');
+  if (C.voiceCommand) c.push('voice'); if (C.musicCommand) c.push('music'); if (haveFfmpeg()) { c.push('assemble'); try { if (require('./motion').available()) c.push('motion', 'anim2d'); } catch {} try { if (require('./anim3d').available()) c.push('anim3d'); } catch {} }
+  return c;
+}
+
+// ---- ComfyUI (pictures and video share this) ----
+async function comfyUpload(buf, name) {
+  const b = '----wd' + Date.now(), head = Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="image"; filename="${name}"\r\nContent-Type: image/png\r\n\r\n`), tail = Buffer.from(`\r\n--${b}\r\nContent-Disposition: form-data; name="overwrite"\r\n\r\ntrue\r\n--${b}--\r\n`);
+  const j = await J(C.comfy + '/upload/image', { method: 'POST', headers: { 'Content-Type': 'multipart/form-data; boundary=' + b }, body: Buffer.concat([head, buf, tail]) }); return j.name || name;
+}
+async function comfyRun(file, vals, want) {                       // want: 'video' | 'image'
+  let wf = fs.readFileSync(file, 'utf8');
+  wf = wf.replace(/"\{\{(\w+)\}\}"|\{\{(\w+)\}\}/g, (m, a, b) => { const k = a || b, v = vals[k]; if (v === undefined) return m; return a ? JSON.stringify(v) : typeof v === 'number' ? String(v) : JSON.stringify(String(v)).slice(1, -1); });
+  const left = wf.match(/\{\{(\w+)\}\}/); if (left) throw new Error(`The workflow still contains {{${left[1]}}} - it is not one of the names this worker fills in (see README.txt).`);
+  const sent = await J(C.comfy + '/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: JSON.parse(wf), client_id: 'wd-worker' }) });
+  const t0 = Date.now(); let out; const re = want === 'image' ? /\.(png|jpe?g|webp)$/i : /\.(mp4|webm|mov|gif)$/i;
+  while (!out) {
+    if (Date.now() - t0 > C.maxMinutes * 60000) throw new Error('ComfyUI took too long');
+    await sleep(2500); const h = (await J(`${C.comfy}/history/${sent.prompt_id}`))[sent.prompt_id]; if (!h) continue;
+    if (h.status && h.status.status_str === 'error') throw new Error('ComfyUI reported an error (open its window to see which node)');
+    if (!h.outputs || !Object.keys(h.outputs).length) { if (h.status && h.status.completed) throw new Error('ComfyUI finished without output'); continue; }
+    for (const o of Object.values(h.outputs)) for (const k of ['gifs', 'videos', 'images']) for (const f of o[k] || []) if (!out && re.test(f.filename) && (want !== 'image' || f.type !== 'temp')) out = f;
+    if (!out && want === 'video') {                                 // a workflow that saves the frames as pictures (Save Image): the worker makes the MP4 itself
+      const fr = []; for (const o of Object.values(h.outputs)) for (const f of o.images || []) if (f.type !== 'temp' && /\.(png|jpe?g)$/i.test(f.filename)) fr.push(f);
+      if (fr.length >= 4) return framesToMp4(fr, +vals.FPS || 16);
+    }
+    if (!out) throw new Error(want === 'image' ? 'The picture workflow produced no image: end it with a "Save Image" node.' : 'The workflow produced no video file: end it with a "Video Combine" / "Save Video" node.');
+  }
+  const r = await fetch(`${C.comfy}/view?filename=${encodeURIComponent(out.filename)}&subfolder=${encodeURIComponent(out.subfolder || '')}&type=${out.type || 'output'}`); if (!r.ok) throw new Error('Could not read the result from ComfyUI');
+  return Buffer.from(await r.arrayBuffer());
+}
+async function framesToMp4(fr, fps) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wdf-'));
+  try {
+    for (let i = 0; i < fr.length; i++) { const f = fr[i], r = await fetch(`${C.comfy}/view?filename=${encodeURIComponent(f.filename)}&subfolder=${encodeURIComponent(f.subfolder || '')}&type=${f.type || 'output'}`); if (!r.ok) throw new Error('Could not read frame ' + (i + 1) + ' from ComfyUI'); fs.writeFileSync(path.join(dir, `f${String(i + 1).padStart(5, '0')}.png`), Buffer.from(await r.arrayBuffer())); }
+    await new Promise((ok, no) => { const p = spawn(C.ffmpeg, ['-y', '-v', 'error', '-framerate', String(fps), '-i', path.join(dir, 'f%05d.png'), '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', path.join(dir, 'out.mp4')]); let e = ''; p.stderr.on('data', d => { e += d; }); p.on('error', no); p.on('close', code => (code === 0 ? ok() : no(new Error('ffmpeg: ' + e.trim().split('\n').pop())))); });
+    return fs.readFileSync(path.join(dir, 'out.mp4'));
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
+}
+async function viaComfyClip(job) {
+  const img = job.image ? await comfyUpload(Buffer.from(job.image, 'base64'), `wd_${job.id}.png`) : '';
+  let frames = Math.max(9, Math.round(job.seconds * C.fps) + 1), W = job.width, H = job.height;
+  try { if (/LTXVImgToVideo/.test(fs.readFileSync(C.workflow, 'utf8'))) { frames = Math.min(121, Math.max(25, Math.round((frames - 1) / 8) * 8 + 1)); W = Math.max(256, Math.round(W / 32) * 32); H = Math.max(256, Math.round(H / 32) * 32); } } catch {}   // LTX-Video wants 8n+1 frames and sizes in steps of 32
+  return comfyRun(C.workflow, { PROMPT: job.prompt, SECONDS: job.seconds, FRAMES: frames, FPS: C.fps, WIDTH: W, HEIGHT: H, SEED: job.seed, IMAGE: img }, 'video');
+}
+let ipaOk = null;                                                      // is the IP-Adapter add-on installed in ComfyUI? (asked once, remembered)
+function ipadapterReady() { return ipaOk !== false; }
+async function checkIpadapter() { try { const r = await fetch(C.comfy + '/object_info/IPAdapterUnifiedLoader'); const t = await r.text(); ipaOk = r.ok && t.includes('IPAdapterUnifiedLoader'); } catch { ipaOk = null; } if (ipaOk === false) console.log('Note: the IP-Adapter add-on is not installed in ComfyUI - characters are kept similar by their text only. Run install-anime-engine.bat to add it.'); }
+async function viaComfyImage(job) {
+  if (ipaOk === null) await checkIpadapter();
+  const refs = []; for (const [i, r] of (job.refs || []).slice(0, 3).entries()) refs[i] = await comfyUpload(Buffer.from(r, 'base64'), `wd_${job.id}_ref${i + 1}.png`);
+  let wf = C.imageWorkflow;                                              // the bundled anime workflow: use the "keep the same face" version when character pictures were sent
+  if (/workflows[\\/]anime-image\.json$/.test(wf) && refs.length) { const r = path.join(__dirname, 'workflows', `anime-image-ref${Math.min(2, refs.length)}.json`); if (fs.existsSync(r) && ipadapterReady()) wf = r; }
+  const vals = { PROMPT: job.prompt, NEGATIVE: job.negative || '', WIDTH: Math.max(512, Math.round(job.width / 8) * 8), HEIGHT: Math.max(512, Math.round(job.height / 8) * 8), SEED: job.seed, CHECKPOINT: C.checkpoint, REF1: refs[0] || '', REF2: refs[1] || '', REF3: refs[2] || '' };
+  try { return await comfyRun(wf, vals, 'image'); }
+  catch (e) { if (wf === C.imageWorkflow) throw e; console.log('Same-face workflow failed (' + String(e.message).slice(0, 160) + ') - drawing without it.'); return comfyRun(C.imageWorkflow, vals, 'image'); }
+}
+// ---- any command (your own script) ----
+function viaCommand(cmd, env, files, outName, ext) {
+  return new Promise((ok, fail) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wdw-')), outF = path.join(dir, outName), e = { ...process.env, ...env, OUT_FILE: outF };
+    for (const [k, b64] of Object.entries(files || {})) { if (!b64) continue; const f = path.join(dir, k.toLowerCase() + '.png'); fs.writeFileSync(f, Buffer.from(b64, 'base64')); e[k] = f; }
+    const p = spawn(cmd, { shell: true, env: e, stdio: 'inherit' }), tm = setTimeout(() => { p.kill(); fail(new Error('Your command took too long')); }, C.maxMinutes * 60000);
+    p.on('exit', c => { clearTimeout(tm); try { if (c !== 0 || !fs.existsSync(outF)) return fail(new Error('Your command exited with ' + c + ' and made no OUT_FILE')); ok(fs.readFileSync(outF)); } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} } });
+  });
+}
+const S = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v == null ? '' : v)]));
+const doImage = job => (has(C.imageWorkflow) ? viaComfyImage(job) : viaCommand(C.imageCommand, S({ PROMPT: job.prompt, NEGATIVE: job.negative, WIDTH: job.width, HEIGHT: job.height, SEED: job.seed }), { REF_FILE: (job.refs || [])[0] || '' }, 'out.png'));
+const doClip = job => (C.backend === 'command' ? viaCommand(C.command, S({ PROMPT: job.prompt, SECONDS: job.seconds, WIDTH: job.width, HEIGHT: job.height, SEED: job.seed }), job.image ? { IMAGE_FILE: job.image } : {}, 'out.mp4') : viaComfyClip(job));
+const doVoice = job => viaCommand(C.voiceCommand, S({ TEXT: job.text, VOICE_NAME: (job.voice || {}).name, GENDER: (job.voice || {}).gender, TONE: (job.voice || {}).tone, LANG: job.lang, SEED: job.seed }), {}, 'out.wav');
+const doMusic = job => viaCommand(C.musicCommand, S({ PROMPT: job.prompt, SECONDS: job.seconds, SEED: job.seed }), {}, 'out.wav');
+// ---- the final film, finished here with this PC's ffmpeg ----
+async function doAssemble(job) {
+  const { assemble } = require('./assemble'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wda-')), out = path.join(dir, 'final.mp4');
+  try {
+    for (const f of job.files || []) { const r = await fetch(`${C.desk}/api/gpu/asset/${job.project}/${encodeURIComponent(f)}`, { headers: H }); if (!r.ok) throw new Error(`Could not download ${f} from the desk (${r.status})`); fs.writeFileSync(path.join(dir, f), Buffer.from(await r.arrayBuffer())); }
+    const res = await assemble(job.edl, { dir, out, ffmpeg: C.ffmpeg, font: font(), log: m => log('   ', m) });
+    const buf = fs.readFileSync(out); buf.meta = Buffer.from(JSON.stringify({ srt: res.srt, duration: res.duration })).toString('base64'); return buf;
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
+}
+// ---- product motion-graphics video: headless Chrome draws the frames, ffmpeg adds the music (needs Playwright, see README.txt) ----
+async function doMotion(job) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wdm-'));
+  try {
+    for (const f of job.files || []) { const r = await fetch(`${C.desk}/api/gpu/asset/${job.project}/${encodeURIComponent(f)}`, { headers: H }); if (!r.ok) throw new Error(`Could not download ${f} from the desk (${r.status})`); fs.writeFileSync(path.join(dir, f), Buffer.from(await r.arrayBuffer())); }
+    return await require('./motion').make(job, dir, { ffmpeg: C.ffmpeg, log: m => log('   ', m) });
+  } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
+}
+const doAnim2d = job => require('./anim2d').make(job, { ffmpeg: C.ffmpeg, log: m => log('   ', m) }), doAnim3d = job => require('./anim3d').make(job, { ffmpeg: C.ffmpeg, log: m => log('   ', m) });
+const DO = { image: doImage, clip: doClip, voice: doVoice, music: doMusic, assemble: doAssemble, motion: doMotion, anim2d: doAnim2d, anim3d: doAnim3d };
+async function loop() {
+  const caps = capabilities(); log('Worker started. Desk:', C.desk, '· can make:', caps.join(', ') || 'nothing yet (see README.txt)');
+  if (!caps.includes('assemble')) log('Note: ffmpeg was not found on this PC, so the final film is finished on the desk server instead (install ffmpeg here for better speed).');
+  if (!caps.length) { log('Nothing is set up. Read README.txt.'); }
+  for (;;) {
+    try {
+      const { job } = await J(C.desk + '/api/gpu/next?caps=' + encodeURIComponent(capabilities().join(',') || 'none'), { headers: H });
+      if (!job) continue; const kind = job.kind || 'clip';
+      log('Job', job.id, kind, '-', String(job.prompt || job.text || '').slice(0, 70));
+      try {
+        if (!DO[kind]) throw new Error('This worker cannot do "' + kind + '"');
+        const buf = await DO[kind](job); if (!buf || !buf.length) throw new Error('Empty result');
+        if (buf.meta) await J(`${C.desk}/api/gpu/meta/${job.id}`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ meta: buf.meta }) });
+        await J(`${C.desk}/api/gpu/result/${job.id}`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/octet-stream' }, body: buf }); log('Uploaded', job.id, Math.round(buf.length / 1024) + ' KB');
+      } catch (e) { log('FAILED', job.id, e.message); await J(`${C.desk}/api/gpu/fail/${job.id}`, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ error: e.message }) }).catch(() => {}); }
+    } catch (e) { log('Desk not reachable / refused:', e.message, '- retrying in 10 s'); await sleep(10000); }
+  }
+}
+loop();
