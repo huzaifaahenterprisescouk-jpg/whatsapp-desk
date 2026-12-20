@@ -148,9 +148,11 @@ async function api(req, res, url) {
   const p = url.pathname, m = req.method;
   // the ERP calls these with its API key (Integrations page), not with a person's sign-in
   if (p.startsWith('/api/gpu/')) {   // the PC's graphics-card worker (its own token, not a person's sign-in)
-    const g = require('./lib/gpujobs'); if (!g.keyOk(req)) return json(res, 401, { error: 'Missing or wrong worker token.' }); g.touch(req.headers['x-worker']); let gm;
-    if (p === '/api/gpu/next' && m === 'GET') { const j = await g.next(20000); return json(res, 200, { job: j }); }
+    const g = require('./lib/gpujobs'); if (!g.keyOk(req)) return json(res, 401, { error: 'Missing or wrong worker token.' }); const caps = String(new URL(req.url, 'http://x').searchParams.get('caps') || req.headers['x-caps'] || '').split(',').map(x => x.trim()).filter(Boolean); g.touch(req.headers['x-worker'], caps.join(',')); let gm;
+    if (p === '/api/gpu/next' && m === 'GET') { const j = await g.next(20000, caps.length ? caps : ['clip']); return json(res, 200, { job: j }); }
     if ((gm = p.match(/^\/api\/gpu\/result\/(\w+)$/)) && m === 'POST') { let buf; try { buf = await readBody(req, 200e6); } catch { return json(res, 413, { error: 'Video too large' }); } try { if (buf.length < 1000) throw new Error('Empty video'); g.finish(gm[1], buf); return json(res, 200, { ok: true }); } catch (e) { return json(res, 400, { error: e.message }); } }
+    if ((gm = p.match(/^\/api\/gpu\/meta\/(\w+)$/)) && m === 'POST') { const b = await readJson(req, 4e6).catch(() => ({})); g.setMeta(gm[1], b.meta); return json(res, 200, { ok: true }); }
+    if ((gm = p.match(/^\/api\/gpu\/asset\/(\w+)\/([\w.-]+)$/)) && m === 'GET') { const f = require('./lib/studio').filePath(gm[1], gm[2]) || require('./lib/motion').filePath(gm[1], gm[2]); if (!f) return json(res, 404, { error: 'Not found' }); const st = require('fs').statSync(f); res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': st.size }); return require('fs').createReadStream(f).pipe(res); }
     if ((gm = p.match(/^\/api\/gpu\/fail\/(\w+)$/)) && m === 'POST') { const b = await readJson(req).catch(() => ({})); g.failJob(gm[1], b.error); return json(res, 200, { ok: true }); }
     return json(res, 404, { error: 'Not found' });
   }
@@ -971,6 +973,47 @@ async function api(req, res, url) {
       if ((am = asub.match(/^\/video\/([\w.-]+\.mp4)$/)) && m === 'GET') { const f = an.filePath(am[1]); if (!f) return json(res, 404, { error: 'Not found' }); const st = require('fs').statSync(f); res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': st.size, 'Content-Disposition': `${url.searchParams.get('dl') ? 'attachment' : 'inline'}; filename="${am[1]}"`, 'Cache-Control': 'no-store' }); return require('fs').createReadStream(f).pipe(res); }
       return json(res, 404, { error: 'Not found' });
     }
+    if (sub.startsWith('/studio')) { // Anime Studio: story -> finished episode, made on the PC's graphics card
+      const st = require('./lib/studio'), ssub = sub.slice('/studio'.length); let sm; const fs = require('fs');
+      try {
+        if (ssub === '' && m === 'GET') return json(res, 200, st.status());
+        if (ssub === '/projects' && m === 'POST') return json(res, 200, st.create(await readJson(req, 200e3)));
+        if ((sm = ssub.match(/^\/projects\/(\w+)$/))) {
+          if (m === 'GET') return json(res, 200, st.get(sm[1]));
+          if (m === 'PUT') return json(res, 200, st.update(sm[1], await readJson(req, 4e6)));
+          if (m === 'DELETE') return json(res, 200, st.remove(sm[1]));
+        }
+        if ((sm = ssub.match(/^\/projects\/(\w+)\/plan$/)) && m === 'POST') { await readJson(req); return json(res, 200, await st.makePlan(sm[1])); }
+        if ((sm = ssub.match(/^\/projects\/(\w+)\/run$/)) && m === 'POST') { const b = await readJson(req); return json(res, 200, st.run(sm[1], Array.isArray(b.steps) ? b.steps : [], { force: Array.isArray(b.force) ? b.force : [], only: b.only })); }
+        if ((sm = ssub.match(/^\/projects\/(\w+)\/approve$/)) && m === 'POST') { const b = await readJson(req); return json(res, 200, st.approve(sm[1], b.i, b.ok)); }
+        if ((sm = ssub.match(/^\/projects\/(\w+)\/lock$/)) && m === 'POST') { const b = await readJson(req); return json(res, 200, st.lock(sm[1], String(b.name || ''), b.on)); }
+        if ((sm = ssub.match(/^\/projects\/(\w+)\/stop$/)) && m === 'POST') { await readJson(req); return json(res, 200, st.stop(sm[1])); }
+        if ((sm = ssub.match(/^\/projects\/(\w+)\/file\/([\w.-]+)$/)) && m === 'GET') {
+          const f = st.filePath(sm[1], sm[2]); if (!f) return json(res, 404, { error: 'Not found' }); const size = fs.statSync(f).size, ext = (sm[2].split('.').pop() || '').toLowerCase();
+          const mime = { mp4: 'video/mp4', png: 'image/png', jpg: 'image/jpeg', wav: 'audio/wav', srt: 'text/plain; charset=utf-8' }[ext]; if (!mime) return json(res, 404, { error: 'Not found' });
+          const dl = url.searchParams.get('dl') === '1' ? { 'Content-Disposition': `attachment; filename="${sm[2]}"` } : {}, rg = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+          if (rg) { const a = rg[1] === '' ? Math.max(0, size - +rg[2]) : +rg[1], z = rg[1] !== '' && rg[2] !== '' ? Math.min(size - 1, +rg[2]) : size - 1; if (a > z || a >= size) { res.writeHead(416, { 'Content-Range': 'bytes */' + size }); return res.end(); } res.writeHead(206, { 'Content-Type': mime, 'Content-Range': `bytes ${a}-${z}/${size}`, 'Accept-Ranges': 'bytes', 'Content-Length': z - a + 1, 'Cache-Control': 'no-store', ...dl }); return fs.createReadStream(f, { start: a, end: z }).pipe(res); }
+          res.writeHead(200, { 'Content-Type': mime, 'Content-Length': size, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', ...dl }); return fs.createReadStream(f).pipe(res);
+        }
+      } catch (e) { return E(e); }
+      return json(res, 404, { error: 'Not found' });
+    }
+    if (sub.startsWith('/motion')) { // product motion-graphics videos, drawn and beat-synced on the PC
+      const mo = require('./lib/motion'), msub = sub.slice('/motion'.length); let mm; const fs = require('fs');
+      try {
+        if (msub === '' && m === 'GET') return json(res, 200, mo.status());
+        if (msub === '/projects' && m === 'POST') return json(res, 200, mo.create(await readJson(req, 100e3)));
+        if ((mm = msub.match(/^\/projects\/(\w+)$/)) && m === 'DELETE') return json(res, 200, mo.remove(mm[1]));
+        if ((mm = msub.match(/^\/projects\/(\w+)\/retry$/)) && m === 'POST') { await readJson(req); return json(res, 200, mo.retry(mm[1])); }
+        if ((mm = msub.match(/^\/projects\/(\w+)\/file\/([\w.-]+)$/)) && m === 'GET') {
+          const f = mo.filePath(mm[1], mm[2]); if (!f || !/\.(mp4|jpg|png)$/.test(mm[2])) return json(res, 404, { error: 'Not found' }); const size = fs.statSync(f).size, mime = mm[2].endsWith('.mp4') ? 'video/mp4' : mm[2].endsWith('.png') ? 'image/png' : 'image/jpeg';
+          const dl = url.searchParams.get('dl') === '1' ? { 'Content-Disposition': `attachment; filename="${mm[2]}"` } : {}, rg = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+          if (rg) { const a = rg[1] === '' ? Math.max(0, size - +rg[2]) : +rg[1], z = rg[1] !== '' && rg[2] !== '' ? Math.min(size - 1, +rg[2]) : size - 1; if (a > z || a >= size) { res.writeHead(416, { 'Content-Range': 'bytes */' + size }); return res.end(); } res.writeHead(206, { 'Content-Type': mime, 'Content-Range': `bytes ${a}-${z}/${size}`, 'Content-Length': z - a + 1, 'Accept-Ranges': 'bytes', ...dl }); return fs.createReadStream(f, { start: a, end: z }).pipe(res); }
+          res.writeHead(200, { 'Content-Type': mime, 'Content-Length': size, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', ...dl }); return fs.createReadStream(f).pipe(res);
+        }
+      } catch (e) { return E(e); }
+      return json(res, 404, { error: 'Not found' });
+    }
     if (sub.startsWith('/trend')) { // trending auto-videos: country + city once, the desk makes and posts the videos by itself
       const tv = require('./lib/trendvideo'), tsub = sub.slice('/trend'.length);
       if (tsub === '' && m === 'GET') return json(res, 200, { ...tv.status(), history: tv.history() });
@@ -1160,6 +1203,28 @@ async function api(req, res, url) {
     res.writeHead(200, { 'Content-Type': ext === 'pdf' ? 'application/pdf' : 'application/octet-stream', 'Content-Disposition': `attachment; filename="${String(f.name).replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'X-Content-Type-Options': 'nosniff', 'Content-Length': fs.statSync(f.path).size }); return fs.createReadStream(f.path).pipe(res);
   }
   if (m === 'GET' && (mt = p.match(/^\/api\/mailbox\/(\w+)\/html\/([\w.\-]+)$/))) { const t = inbox.get(mt[1], me); if (!t) return json(res, 404, { error: 'Email not found (or it belongs to someone else)' }); return json(res, 200, { html: inbox.messageHtml(t, mt[2]) }); }   // the formatted body of ONE message
+  if (p.startsWith('/api/bulk/')) {   // bulk mail: contact sheets, bulk send / forward, responses
+    const bm = require('./lib/bulkmail'); let bt;
+    if (!inbox.canBulk(me)) return json(res, 403, { error: 'Bulk mail is not switched on for you. Ask the admin.' });
+    try {
+      if (p === '/api/bulk/sheets' && m === 'GET') return json(res, 200, { sheets: bm.sheets(me) });
+      if (p === '/api/bulk/sheets' && m === 'POST') return json(res, 200, bm.saveSheet(me, await readJson(req)));
+      if ((bt = p.match(/^\/api\/bulk\/sheets\/(\w+)$/))) { if (m === 'GET') return json(res, 200, bm.getSheet(bt[1], me)); if (m === 'DELETE') { bm.removeSheet(me, bt[1]); return json(res, 200, { ok: true }); } }
+      if (p === '/api/bulk/send' && m === 'POST') { const b = await readJson(req); if (b.mode === 'fwd' && !inbox.canForward(me)) return json(res, 403, { error: 'Forwarding mail is not switched on for you. Ask the admin.' }); return json(res, 200, bm.start(me, b)); }
+      if (p === '/api/bulk/parse' && m === 'POST') {   // an .xlsx file -> rows of text
+        const b = await readJson(req); const buf = Buffer.from(String(b.b64 || ''), 'base64'); if (buf.length < 100 || buf.length > 15e6 || buf.slice(0, 2).toString() !== 'PK') return json(res, 400, { error: 'That is not an .xlsx file. Save it in Excel as .xlsx (or CSV) and try again.' });
+        const xl = require('./lib/xlsx'); let rows; try { rows = xl.readRows(buf); } catch (e) { return json(res, 400, { error: 'The Excel file could not be read (' + e.message + ').' }); }
+        const cell = v => v == null ? '' : typeof v === 'object' ? String(v.text || v.v || v.value || '') : String(v);
+        return json(res, 200, { rows: rows.slice(0, 5000).map(r => (r || []).slice(0, 12).map(cell)) });
+      }
+      if (p === '/api/bulk/campaigns' && m === 'GET') return json(res, 200, { campaigns: bm.campaigns(me) });
+      if ((bt = p.match(/^\/api\/bulk\/campaigns\/(\w+)$/)) && m === 'GET') return json(res, 200, bm.campaign(me, bt[1]));
+      if ((bt = p.match(/^\/api\/bulk\/campaigns\/(\w+)\/stop$/)) && m === 'POST') return json(res, 200, bm.stop(me, bt[1]));
+      if (p === '/api/bulk/responses' && m === 'GET') return json(res, 200, bm.responses(me));
+      if (p === '/api/bulk/seen' && m === 'POST') { bm.seen(me, await readJson(req)); return json(res, 200, { ok: true }); }
+    } catch (e) { return json(res, 400, { error: e.message }); }
+    return json(res, 404, { error: 'Not found' });
+  }
   if (p === '/api/mailbook' || (mt = p.match(/^\/api\/mailbook\/(\w+)$/))) {   // shared address book for e-mail
     const bk = store.db.mailBook = store.db.mailBook || [];
     if (m === 'GET') return json(res, 200, { contacts: bk });
@@ -1519,7 +1584,7 @@ http.createServer({ maxHeaderSize: 65536, requestTimeout: 0 }, async (req, res) 
   link.start();
   // The background jobs used to all start in the same second: every sheet, the DC index, the mailbox and the reports read and parse their big files together, and the memory of all of them
   // was needed at once (the NAS can then stop the app for using too much). Now they start one after another, a few seconds apart.
-  [() => sync.start(), () => itemidx.start(), () => inbox.start(), () => require('./lib/automail').start(), () => retail.start(), () => erp.start(), () => require('./lib/erplink').start(), () => erpdocs.start(), () => reports.start(), () => daily.start(), () => pofollow.start(), () => woo.start(), () => qbo.start(), () => social.start(), () => require('./lib/trendvideo').start(), () => require('./lib/animeseries').start(), () => wapost.start()]
+  [() => sync.start(), () => itemidx.start(), () => inbox.start(), () => require('./lib/automail').start(), () => retail.start(), () => erp.start(), () => require('./lib/erplink').start(), () => erpdocs.start(), () => reports.start(), () => daily.start(), () => pofollow.start(), () => woo.start(), () => qbo.start(), () => social.start(), () => require('./lib/trendvideo').start(), () => require('./lib/studio').startAuto(), () => require('./lib/animeseries').start(), () => wapost.start()]
     .forEach((f, i) => setTimeout(() => { try { f(); } catch (e) { console.error('start failed:', e && e.message); } }, i * 6000));
   console.log(`\n  WhatsApp Desk running at http://localhost:${cfg.port}`);
   console.log(`  Mode: ${{ cloud: 'LIVE (WhatsApp Cloud API connected)', link: 'LINKED PHONE (WhatsApp Web style, see Settings)', demo: 'DEMO (no WhatsApp yet: use Settings → WhatsApp connection, or the Test Phone)' }[wa.mode()]}`);
