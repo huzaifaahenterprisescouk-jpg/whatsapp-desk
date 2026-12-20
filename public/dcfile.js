@@ -375,7 +375,7 @@ function dcDocHtml(kind, L, h, rs, t, edit, parts) {          // parts = true: r
     const top = (parseFloat(L.topMm) || 0) + 'mm', bot = (parseFloat(L.bottomMm) || 0) + 'mm', sigLab = String(L.sig || 'Collect by, Check by, Pack by').split(',').map(x => x.trim()).filter(Boolean);
     const id = (l, v, always) => v || always ? `<tr><td class="k">${l}</td><td class="v">${e(v)}${v ? '' : '&nbsp;'}</td></tr>` : '';
     const header = L.blankHeader ? '' : L.headerImage ? `<img data-el="hdrimg" src="${L.headerImage}" style="width:100%;max-height:45mm;object-fit:contain">`
-      : `<div class="hd"><div class="hl"><h1 data-el="name">${e(L.name || 'M.R. ENTERPRISES')}</h1><div class="adr" data-el="addr">${e(L.address || '')}</div></div>${L.logo ? `<img class="logo" data-el="logo" src="${L.logo}">` : ''}</div><div class="rule${bill ? ' dbl' : ''}"></div>
+      : `<div class="hd"><div class="hl"><h1 data-el="name">${e(L.name || 'A.H. ENTERPRISES')}</h1><div class="adr" data-el="addr">${e(L.address || '')}</div></div>${L.logo ? `<img class="logo" data-el="logo" src="${L.logo}">` : ''}</div><div class="rule${bill ? ' dbl' : ''}"></div>
          <div class="meta"><div data-el="tax">${L.ntn ? `<div>N.T.N # ${e(L.ntn)}</div>` : ''}${L.gst ? `<div>G.S.T # ${e(L.gst)}</div>` : ''}${lines(L.extra).map(x => `<div>${e(x)}</div>`).join('')}</div><div class="mr" data-el="contact">${L.phone ? `<div>PH: ${e(L.phone)}</div>` : ''}${L.mobile ? `<div>MOB : ${e(L.mobile)}</div>` : ''}</div></div>`;
     const cols = bill ? [7, 36, 7, 9, 12, 7, 10, 12] : [8, 8, 70, 14];
     const cg = `<colgroup>${cols.map(c => `<col style="width:${c}%">`).join('')}</colgroup>`;

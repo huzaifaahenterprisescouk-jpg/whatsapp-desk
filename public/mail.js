@@ -177,6 +177,7 @@ function gmenu(anchor, items) {
 // ---------- folders / search ----------
 const allLabels = () => { const s = new Set(S.mail.labels || []); for (const t of S.mail.threads) if (t.labels) for (const l of t.labels) s.add(l); return [...s].sort((a, b) => a.localeCompare(b)); };
 const mperm = k => isAdmin() || !!((S.mail.perms || {})[k]);
+const canBulk = () => { if (isAdmin()) return true; const f = (S.mail.perms || {}).bulk; return !!(f && (f.ids || []).includes(S.me && S.me.id)); };   // Bulk mail only for the members the admin ticked
 const canFwd = () => { if (isAdmin()) return true; const f = (S.mail.perms || {}).forward; return !f || f.all !== false || (f.ids || []).includes(S.me && S.me.id); };
 // admin switch "show the original Gmail labels": when it is off, team members use private labels of their own
 const privMode = () => !isAdmin() && (S.mail.perms || {}).showGmailLabels === false;
@@ -408,6 +409,7 @@ function gmRail() {
   const moreOn = S.mail.more || more.some(m => m[0] === S.mail.folder);
   const railY = $('#grail').scrollTop;
   $('#grail').innerHTML = `<button class="compose" id="gcomp" title="Compose">${ic('pencil')}<span>Compose</span></button>
+    ${canBulk() ? `<button class="fl" id="gbulk" title="Bulk mail: a sheet of people, bulk send / forward, and their responses">${ic('user')}<span class="fn">Bulk mail</span><span class="bkn pill" style="margin-left:auto;background:#f59e0b;color:#2b1700" ${S.bulkUnseen ? '' : 'hidden'}>${S.bulkUnseen || ''}</span></button>` : ''}
     ${main.map(row).join('')}
     <button class="fl" id="gmore" title="${moreOn ? 'Less' : 'More'}">${ic(moreOn ? 'chevU' : 'chevD')}<span class="fn">${moreOn ? 'Less' : 'More'}</span></button>
     ${moreOn ? more.map(row).join('') + `<button class="fl" id="gmanage" title="Manage labels">${ic('cog')}<span class="fn">Manage labels</span></button>${canMakeLabel() ? `<button class="fl" id="gnl2" title="Create new label">${ic('plus')}<span class="fn">Create new label</span></button>` : ''}` : ''}
@@ -423,6 +425,7 @@ function gmRail() {
   $('#gcomp').onclick = () => compose();
   $('#gmore').onclick = () => { S.mail.more = !moreOn; gmRail(); };
   $('#gbook').onclick = () => bookModal();
+  if ($('#gbulk')) { $('#gbulk').onclick = () => bulkOpen(); if (!window._bkT || Date.now() - window._bkT > 30000) { window._bkT = Date.now(); if (typeof bkBadge === 'function') bkBadge(); } }
   $('#gsig').onclick = sigModal; if ($('#gam')) $('#gam').onclick = () => typeof amMyModal === 'function' && amMyModal(); if ($('#gdef')) $('#gdef').onclick = defSenderModal; if ($('#gflt')) $('#gflt').onclick = manageFilters; $('#glm').onclick = manageLabels;
   if ($('#gnl')) $('#gnl').onclick = newLabel; if ($('#gnl2')) { $('#gnl2').onclick = newLabel; $('#gmanage').onclick = manageLabels; }
   $('#grail').onclick = e => { const b = e.target.closest('.fl[data-f]'); if (!b) return; S.mail.folder = b.dataset.f; S.mail.q = ''; $('#mq').value = ''; if (b.dataset.f === 'archive') archiveLoad('', true); $('#mclr').hidden = true; S.mail.sel = null; S.mail.page = 0; S.mail.chk.clear(); S.mail.drawer = false; $('#gm').classList.remove('drawer'); gmRender(); };
@@ -630,10 +633,32 @@ try{const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),ns=[];
 for(const t of ns){const s=t.nodeValue,f=document.createDocumentFragment();let last=0;for(const mm of s.matchAll(new RegExp(re.source,'gi'))){const u=mm[0];f.append(s.slice(last,mm.index));const a=document.createElement('a');a.href=(/^www[.]/i.test(u)?'https://':'')+u;a.target='_blank';a.rel='noopener noreferrer';a.textContent=u;f.append(a);last=mm.index+u.length}f.append(s.slice(last));t.replaceWith(f)}}catch(e){}
 try{const HS=${hts};if(HS){const rx=new RegExp(HS,'gi'),w2=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT),ns2=[];let y;while(y=w2.nextNode()){if(y.nodeValue.trim()&&!y.parentElement.closest('style,script,textarea,title,mark'))ns2.push(y)}
 for(const t of ns2){const s=t.nodeValue;rx.lastIndex=0;if(!rx.test(s))continue;rx.lastIndex=0;const parts=s.split(rx),f=document.createDocumentFragment();parts.forEach((pt,i)=>{if(i%2){const k=document.createElement('mark');k.className='shl';k.textContent=pt;f.append(k)}else if(pt)f.append(pt)});t.replaceWith(f)}}}catch(e){}
+try{const bar=document.createElement('div');bar.style.cssText='position:absolute;display:none;z-index:9;background:rgba(32,33,36,.86);border-radius:6px;padding:3px;gap:2px;box-shadow:0 1px 4px rgba(0,0,0,.4)';
+const mk=(t,d,fn)=>{const b=document.createElement('button');b.type='button';b.title=t;b.style.cssText='border:0;background:transparent;width:30px;height:28px;border-radius:5px;cursor:pointer;padding:0;display:flex;align-items:center;justify-content:center';b.innerHTML='<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+d+'</svg>';b.onmouseenter=()=>b.style.background='rgba(255,255,255,.2)';b.onmouseleave=()=>b.style.background='transparent';b.onclick=e=>{e.preventDefault();e.stopPropagation();fn()};bar.append(b)};
+let cur=null,sel=null,hide=0;const place=()=>{if(!cur)return;const r=cur.getBoundingClientRect(),sx=scrollX,sy=scrollY;bar.style.display='flex';bar.style.left=Math.max(2,r.right+sx-bar.offsetWidth-8)+'px';bar.style.top=Math.max(2,r.bottom+sy-bar.offsetHeight-8)+'px'};
+mk('Download','<path d="M12 4v11"/><path d="M7 11l5 5 5-5"/><path d="M5 20h14"/>',()=>{if(cur)parent.postMessage({mdl:'${m.id}',src:cur.currentSrc||cur.src,alt:cur.alt||''},'*')});
+mk('Open in a new tab','<path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',()=>{if(cur)parent.postMessage({mdl:'${m.id}',src:cur.currentSrc||cur.src,alt:cur.alt||'',open:1},'*')});
+document.documentElement.appendChild(bar);
+const big=i=>i&&i.tagName==='IMG'&&(i.naturalWidth>=80||i.width>=80)&&i.naturalHeight>=40;
+document.addEventListener('mouseover',e=>{const i=e.target;if(i===bar||bar.contains(i)){clearTimeout(hide);return}if(big(i)){clearTimeout(hide);cur=i;place()}else if(cur&&!sel){clearTimeout(hide);hide=setTimeout(()=>{if(!sel){cur=null;bar.style.display='none'}},350)}});
+document.addEventListener('click',e=>{const i=e.target;if(bar.contains(i))return;if(sel){sel.style.outline='';sel=null}if(big(i)){sel=i;i.style.outline='2px solid #1a73e8';i.style.outlineOffset='-2px';cur=i;place();if(!i.closest('a'))e.preventDefault()}else{cur=null;bar.style.display='none'}},true);
+addEventListener('resize',place)}catch(e){}
 const p=()=>parent.postMessage({mh:'${m.id}',h:document.documentElement.scrollHeight+(document.documentElement.scrollWidth>document.documentElement.clientWidth+1?18:0)},'*');addEventListener('load',p);new ResizeObserver(p).observe(document.body);p()<\/script>`;
   const remote = !load && /<img[^>]+src\s*=\s*["']?https?:/i.test(m.html);
   return `${remote ? `<div class="gpic">Images in this message are hidden. <a href="#" data-img="${m.id}">Display images below</a></div>` : ''}<iframe class="mframe" data-id="${m.id}" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" srcdoc="${esc(doc)}" allowtransparency="true" style="width:100%;border:0;background:transparent;color-scheme:light;height:140px;display:block"></iframe>`;
 }
+// picture inside a mail: the Download / Open buttons that appear on it (like Gmail) save or open the real picture
+function mailImgBlob(src) { const m = /^data:([^;,]*)(;base64)?,(.*)$/s.exec(src || ''); if (!m) return null; try { const bin = m[2] ? atob(decodeURIComponent(m[3])) : decodeURIComponent(m[3]), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new Blob([u], { type: m[1] || 'image/png' }); } catch { return null; } }
+window.addEventListener('message', async e => {
+  const d = e.data; if (!d || !d.mdl) return; const f = $(`.mframe[data-id="${d.mdl}"]`); if (!f || e.source !== f.contentWindow) return;
+  let blob = mailImgBlob(d.src);
+  if (!blob && /^https?:/i.test(d.src || '')) { try { blob = await (await fetch(d.src, { mode: 'cors' })).blob(); } catch { } }
+  if (!blob) { if (/^https?:/i.test(d.src || '')) window.open(d.src, '_blank', 'noopener'); else toast('This picture cannot be saved from here', true); return; }
+  const url = URL.createObjectURL(blob);
+  if (d.open) { window.open(url, '_blank'); setTimeout(() => URL.revokeObjectURL(url), 60000); return; }
+  const ext = (blob.type.split('/')[1] || 'png').replace(/\+.*/, '').replace('jpeg', 'jpg'), base = String(d.alt || '').replace(/[^\w\-. ]+/g, '').trim().slice(0, 40) || 'picture', a = document.createElement('a');
+  a.href = url; a.download = /\.\w{2,4}$/.test(base) ? base : base + '.' + ext; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000); toast('Picture saved');
+});
 window.addEventListener('message', e => { const d = e.data; if (!d || !d.mh) return; const f = $(`.mframe[data-id="${d.mh}"]`); if (f && e.source === f.contentWindow) f.style.height = Math.min(+d.h + 2, 20000) + 'px'; });
 
 const replyBtnsHtml = () => `<button class="rb" data-r="reply">${ic('reply')} Reply</button><button class="rb" data-r="all">${ic('replyall')} Reply all</button>${canFwd() ? `<button class="rb" data-r="fwd">${ic('fwd')} Forward</button>` : ''}`;
@@ -716,7 +741,7 @@ async function delMsg(t, mid) {
 function msgMenu(anchor, t, mid) {
   const trashed = t.trashed || t.spam, go = (mode) => replyOpen(mode, mid);
   gmenu(anchor, [
-    { t: 'Reply', f: () => go('reply') }, { t: 'Reply all', f: () => go('all') }, ...(canFwd() ? [{ t: 'Forward', f: () => go('fwd') }] : []), '-',
+    { t: 'Reply', f: () => go('reply') }, { t: 'Reply all', f: () => go('all') }, ...(canFwd() ? [{ t: 'Forward', f: () => go('fwd') }, ...(canBulk() ? [{ t: 'Bulk forward…', f: () => bulkOpen({ fwd: { threadId: t.id, mid }, title: t.subject }) }] : [])] : []), '-',
     { t: 'Mark as unread', f: async () => { try { await mpost(t.id, 'unread'); S.mail.sel = null; await mreload(); toast('Marked as unread'); } catch (e) { toast(e.message, true); } } },
     { t: t.important ? 'Not important' : 'Mark as important', f: () => tdo([t.id], 'important') },
     { t: 'Print', f: () => printThread(S.mail.sel && mthread(S.mail.sel) || t, mid) }, '-',
@@ -1338,7 +1363,11 @@ async function mailSettings() {
     <label class="fchk"><input type="radio" name="fwm" value="all" ${!perms.forward || perms.forward.all !== false ? 'checked' : ''}> <span>Every team member</span></label>
     <label class="fchk"><input type="radio" name="fwm" value="some" ${perms.forward && perms.forward.all === false ? 'checked' : ''}> <span>Only these members:</span></label>
     <div id="fwl" style="margin:2px 0 0 26px;${perms.forward && perms.forward.all === false ? '' : 'opacity:.45'}">${(S.agents || []).filter(x => x.role !== 'admin').map(x => `<label class="fchk"><input type="checkbox" data-fw="${esc(x.id)}" ${perms.forward && (perms.forward.ids || []).includes(x.id) ? 'checked' : ''}> <span>${esc(x.name)}</span></label>`).join('') || '<div class="hint">No team members yet.</div>'}</div>
+    <h4 style="margin:14px 0 4px;font-size:14px">Who can use Bulk mail</h4><p class="hint" style="margin-bottom:6px">Bulk mail (the people sheet, bulk send / forward and responses) is shown only to the members you tick. You (admin) always have it.</p>
+    <div style="margin:2px 0 0 4px">${(S.agents || []).filter(x => x.role !== 'admin').map(x => `<label class="fchk"><input type="checkbox" data-bk="${esc(x.id)}" ${((perms.bulk || {}).ids || []).includes(x.id) ? 'checked' : ''}> <span>${esc(x.name)}</span></label>`).join('') || '<div class="hint">No team members yet.</div>'}</div>
     <div class="acts"><button class="btn" id="cx">Close</button><button class="btn primary" id="ad">${ic('plus')} Add Gmail address</button></div>`, (bg, close) => {
+    const bkSave = async () => { try { const r = await api('/mailbox/perms', { method: 'PUT', body: { bulk: { ids: $$('[data-bk]:checked', bg).map(x => x.dataset.bk) } } }); S.mail.perms = r.perms; toast('Saved'); } catch (err) { toast(err.message, true); } };
+    bg.addEventListener('change', e => { if (e.target.closest('[data-bk]')) bkSave(); });
     const fwSave = async () => { const all = $('input[name=fwm]:checked', bg).value === 'all', ids = $$('[data-fw]:checked', bg).map(x => x.dataset.fw); $('#fwl', bg).style.opacity = all ? '.45' : ''; try { const r = await api('/mailbox/perms', { method: 'PUT', body: { forward: { all, ids } } }); S.mail.perms = r.perms; toast('Saved'); } catch (err) { toast(err.message, true); } };
     bg.addEventListener('change', e => { if (e.target.closest('[data-fw],[name=fwm]')) fwSave(); });
     bg.onchange = async e => { const c = e.target.closest('[data-pm]'); if (!c) return; try { const r = await api('/mailbox/perms', { method: 'PUT', body: { [c.dataset.pm]: c.checked } }); S.mail.perms = r.perms; toast('Saved'); } catch (err) { toast(err.message, true); c.checked = !c.checked; } };

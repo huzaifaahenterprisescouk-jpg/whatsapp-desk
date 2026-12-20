@@ -227,7 +227,7 @@ function lhEdit(p) {
     const P = (k, label, hint) => `<div class="field"><label>${label} <span class="hint">${hint}</span></label>${st[k] ? `<div style="margin:4px 0"><img src="${st[k]}" style="max-height:70px;max-width:100%;border:1px solid var(--line);border-radius:6px;background:#fff"></div>` : ''}<div class="row" style="gap:6px"><input type="file" accept="image/*" data-lhp="${k}">${st[k] ? `<button class="btn sm" data-lhx="${k}">Remove</button>` : ''}</div></div>`;
     const draw = () => {
       root.innerHTML = `<div class="grid g2" style="gap:0 14px">${F('lh-label', 'Letterhead name', st.label, 'e.g. Bank Al Falah letterhead')}${p && p.isDefault ? '<div class="hint" style="align-self:end;margin-bottom:12px">This is the Default: it is used for every company that has no letterhead of its own.</div>' : F('lh-match', 'Used for these companies', st.match, 'Bank Al Falah, Meezan Bank', '(names, separated by commas)')}
-        ${F('lh-name', 'Company name on the paper', st.name, 'M.R. ENTERPRISES')}${F('lh-address', 'Address line', st.address)}
+        ${F('lh-name', 'Company name on the paper', st.name, 'A.H. ENTERPRISES')}${F('lh-address', 'Address line', st.address)}
         ${F('lh-ntn', 'N.T.N #', st.ntn)}${F('lh-gst', 'G.S.T #', st.gst)}${F('lh-phone', 'Phone', st.phone)}${F('lh-mobile', 'Mobile', st.mobile)}</div>
       ${T('lh-extra', 'Other lines under the header', st.extra, 'STRN, website, e-mail…', '(optional, one per line)')}
       <div class="grid g2" style="gap:0 14px">${P('logo', 'Logo', '(top right of the page)')}${P('stamp', 'Stamp / signature', '(printed at the bottom)')}</div>
