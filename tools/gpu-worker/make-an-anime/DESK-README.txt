@@ -4,5 +4,6 @@ This is the original plugin. It is NOT run by the desk (it needs Ruby, FFmpeg, I
 Use it for long, high-quality episodes: install Claude Code, then   /plugin marketplace add <this folder>   (or copy skills/make-an-anime
 into .claude/skills) and ask Claude to "make an anime ...". Read README.md in this folder.
 
-The desk has its own built-in version: Social posting -> Anime series -> Pictures -> "Fal video" (same Fal models: nano-banana-2 picture
-+ Happy WAN animation), plus the plugin's style-bible and camera-direction ideas in the free engines.
+The desk has its own FREE version of the same pipeline: Social posting -> ANIME STUDIO. Plan -> character & location sheets -> camera-directed
+keyframes -> animated shots -> voices -> music -> titles, subtitles, sound effects, finishing effects -> one finished film, with the heavy work
+on your PC's graphics card (tools/gpu-worker). No Fal account needed.
