@@ -14,9 +14,11 @@ const ffm = (ffmpeg, args) => new Promise((ok, no) => { const p = spawn(ffmpeg, 
 async function make(job, o) {
   const blender = find(); if (!blender) throw new Error('Blender was not found on this PC. Install it from blender.org (free) or set "blender" in the worker settings.');
   const spec = job.spec, ffmpeg = o.ffmpeg || 'ffmpeg', log = o.log || (() => {}), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd3d-')), frames = path.join(dir, 'frames'), sj = path.join(dir, 'spec.json'), out = path.join(dir, 'out.mp4');
+  if (spec.scene === 'product' && spec.imageB64) { const ip = path.join(dir, 'product.' + (spec.imageExt || 'png')); fs.writeFileSync(ip, Buffer.from(spec.imageB64, 'base64')); spec.image = ip; delete spec.imageB64; }
+  if (spec.scene === 'product' && spec.modelB64) { const mp = path.join(dir, 'product-model.' + (spec.modelExt || 'glb')); fs.writeFileSync(mp, Buffer.from(spec.modelB64, 'base64')); spec.model = mp; delete spec.modelB64; }
   fs.writeFileSync(sj, JSON.stringify(spec)); fs.mkdirSync(frames);
   try {
-    const script = path.join(__dirname, 'anim', 'blender_scene.py'), N = Math.round(spec.sec * (spec.fps || 24)), have = () => { try { return fs.readdirSync(frames).filter(f => /\.png$/.test(f)).length; } catch { return 0; } };
+    const script = path.join(__dirname, 'anim', spec.scene === 'product' ? 'product_scene.py' : 'blender_scene.py'), N = Math.round(spec.sec * (spec.fps || 24)), have = () => { try { return fs.readdirSync(frames).filter(f => /\.png$/.test(f)).length; } catch { return 0; } };
     let r = await run(blender, ['-b', '--factory-startup', '-P', script, '--', sj, frames], {}, log);
     if (have() < N) { log('Graphics-card render failed, trying the processor (Cycles)…'); fs.rmSync(frames, { recursive: true, force: true }); fs.mkdirSync(frames); r = await run(blender, ['-b', '--factory-startup', '-P', script, '--', sj, frames], { WD_BLENDER_ENGINE: 'CYCLES', WD_CYCLES_SAMPLES: '16' }, log); }
     if (have() < N) throw new Error('Blender did not render the shot (' + (r.tail || '').split('\n').filter(Boolean).slice(-3).join(' | ').slice(0, 300) + ')');

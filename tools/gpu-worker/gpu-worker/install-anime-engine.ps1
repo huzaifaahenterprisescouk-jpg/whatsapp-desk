@@ -24,8 +24,15 @@ if (-not (Test-Path (Join-Path $comfy 'ComfyUI\main.py'))) {
   if (-not (Get-File 'https://github.com/comfyanonymous/ComfyUI/releases/latest/download/ComfyUI_windows_portable_nvidia.7z' $arc)) { $failed += 'ComfyUI download' }
   else {
     Write-Host "  unpacking (a few minutes)..."
-    $z = @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if ($z) { & $z x $arc "-o$root" -y | Out-Null } else { & tar.exe -xf $arc -C $root }
+    # Windows' own tar cannot read this archive type (LZMA), so use 7-Zip; if it is not installed, fetch the tiny stand-alone 7zr.exe (600 KB, from 7-Zip's official GitHub)
+    $z = @("$env:ProgramFiles\7-Zip\7z.exe", "${env:ProgramFiles(x86)}\7-Zip\7z.exe", (Join-Path $root '7zr.exe')) | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $z) {
+      $z = Join-Path $root '7zr.exe'
+      & curl.exe -L --fail --retry 3 -o $z 'https://github.com/ip7z/7zip/releases/download/24.09/7zr.exe'
+      if ($LASTEXITCODE -ne 0) { & curl.exe -L --fail --retry 3 -o $z 'https://www.7-zip.org/a/7zr.exe' }
+      if (-not (Test-Path $z) -or (Get-Item $z).Length -lt 100KB) { $z = $null }
+    }
+    if ($z) { & $z x $arc "-o$root" -y } else { $failed += 'ComfyUI unpack: could not get 7-Zip' }
     if (-not (Test-Path (Join-Path $comfy 'ComfyUI\main.py'))) { $failed += 'ComfyUI unpack (install 7-Zip from 7-zip.org and run this again)' }
   }
 } else { Write-Host "  already installed" }

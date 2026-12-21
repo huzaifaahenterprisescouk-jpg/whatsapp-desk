@@ -81,3 +81,29 @@ SAME FACE, MODEL SHEETS, REVIEW (Anime Studio, "Pictures + AI video")
 - "Lock this character" keeps that look even when you redo the sheets step.
 - "Review the shots": look at every shot, tick OK on good ones, press redo on bad ones. OK shots are never redrawn by "redo all".
 - Animation setting "Smart" (default): AI video only for action shots; all other shots get eased camera moves with a small hand-held drift.
+
+COMMERCIALS (Social posting > Trending videos / Product video)
+- Blender 3D commercial: the real product photo becomes a cut-out hero on a glossy studio floor, the camera orbits and pushes in, light and bokeh move,
+  name / price / call to action fly in as 3D text. Needs Blender on this PC (free, blender.org). It runs as an "anim3d" job (anim/product_scene.py).
+- "Let AI make a clean studio picture first" asks Gemini for a clean white-background picture of the same product (1 free AI picture) - it gives a better cut-out.
+- Animated commercial (Trending videos): an ORIGINAL hero character sells the real product, made by Anime Studio (2D / 3D / AI pictures).
+  Existing characters (Goku, Spider-Man, Pikachu ...) cannot be drawn: they belong to other people. The desk stops the request and asks for an original hero.
+
+CINEMATIC PRODUCT FILM (Trending videos > Product video > "Blender CINEMATIC film", or the Product video tab)
+An AI director (Claude/Gemini) writes a shot list; Gemini can make extra product pictures; this PC renders every shot in Blender
+(orbit, push-in, pull-out, low hero angle, crane, macro) and the desk joins them with crossfades, colour grade, vignette and music.
+Lengths 15-60 s. It is slow (several minutes per shot). The look is the product photo as a floating, reflective card in a 3D set -
+not a true 3D model of the product.
+
+REAL 3D MODEL OF THE PRODUCT (optional add-on, free TripoSR)
+Run install-3d-model.bat once (needs Python 3.10/3.11, an NVIDIA card, and for one library the free Visual Studio Build Tools + CUDA toolkit).
+After a worker restart the desk's checkbox "Build a REAL 3D model of the product from the picture" works for the Blender engines and the
+Cinematic film: the model is built from the clean studio picture, then Blender turns it slowly under the lights. TripoSR guesses the back and
+sides of the product from ONE picture, so complex or very shiny products can come out lumpy; if the model fails, the desk uses the picture card.
+Another image-to-3D program works too: set "model3dCommand" in worker.config.json to a command that reads %IMAGE_FILE% and writes %OUT_FILE% (.glb).
+
+3D MODEL BUILT FROM THE PICTURE BY CLAUDE/GEMINI (no extra install)
+With "Build a 3D model of the product" ticked, the desk shows the product picture to Claude (or Gemini). The AI answers with the shape as plain numbers
+(round profile for bottles/cans/jars/cups, or a box, plus colours, a label band and the brand word); Blender builds that model and turns it under
+the lights. It is a clean stylised model of the silhouette and colours - not a scan. Clothes, bags and irregular products do not fit: for those
+the optional TripoSR add-on (install-3d-model.bat) or the picture card is used.

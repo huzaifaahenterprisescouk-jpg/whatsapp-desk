@@ -19,7 +19,7 @@ const C = {
   comfy: String(pick('COMFY_URL', 'comfy', 'http://127.0.0.1:8188')).replace(/\/+$/, ''),
   workflow: path.resolve(__dirname, pick('WORKFLOW', 'workflow', fs.existsSync(path.join(__dirname, 'workflow.json')) ? 'workflow.json' : 'workflows/ltx-video.json')),          // ComfyUI "Save (API Format)" for the VIDEO model, with {{PLACEHOLDERS}}
   imageWorkflow: path.resolve(__dirname, pick('IMAGE_WORKFLOW', 'imageWorkflow', fs.existsSync(path.join(__dirname, 'image-workflow.json')) ? 'image-workflow.json' : 'workflows/anime-image.json')),
-  command: pick('COMMAND', 'command', ''), imageCommand: pick('IMAGE_COMMAND', 'imageCommand', ''), voiceCommand: pick('VOICE_COMMAND', 'voiceCommand', ''), musicCommand: pick('MUSIC_COMMAND', 'musicCommand', ''),
+  command: pick('COMMAND', 'command', ''), imageCommand: pick('IMAGE_COMMAND', 'imageCommand', ''), model3dCommand: pick('MODEL3D_COMMAND', 'model3dCommand', ''), voiceCommand: pick('VOICE_COMMAND', 'voiceCommand', ''), musicCommand: pick('MUSIC_COMMAND', 'musicCommand', ''),
   checkpoint: pick('CHECKPOINT', 'checkpoint', 'animagine-xl-3.1.safetensors'), ffmpeg: pick('FFMPEG', 'ffmpeg', 'ffmpeg'), font: pick('FONT', 'font', ''),
   fps: +pick('FPS', 'fps', 16), maxMinutes: +pick('MAX_MIN', 'maxMinutes', 25),
 };
@@ -34,6 +34,7 @@ const font = () => (C.font && has(C.font) ? C.font : FONTS.find(has) || '');
 function capabilities() {
   const c = [];
   if (has(C.imageWorkflow) || C.imageCommand) c.push('image');
+  if (model3dCmd()) c.push('model3d');
   if (C.backend === 'command' ? C.command : has(C.workflow)) c.push('clip');
   if (C.voiceCommand) c.push('voice'); if (C.musicCommand) c.push('music'); if (haveFfmpeg()) { c.push('assemble'); try { if (require('./motion').available()) c.push('motion', 'anim2d'); } catch {} try { if (require('./anim3d').available()) c.push('anim3d'); } catch {} }
   return c;
@@ -101,7 +102,16 @@ function viaCommand(cmd, env, files, outName, ext) {
   });
 }
 const S = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, String(v == null ? '' : v)]));
-const doImage = job => (has(C.imageWorkflow) ? viaComfyImage(job) : viaCommand(C.imageCommand, S({ PROMPT: job.prompt, NEGATIVE: job.negative, WIDTH: job.width, HEIGHT: job.height, SEED: job.seed }), { REF_FILE: (job.refs || [])[0] || '' }, 'out.png'));
+function upscaleBuf(buf) {            // Studio quality: 1.5x Lanczos + gentle sharpening, done HERE on the PC so the server has no work
+  return new Promise(ok => { try { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wdu-')), a = path.join(dir, 'a.png'), b = path.join(dir, 'b.png'); fs.writeFileSync(a, buf);
+    const c = spawn(C.ffmpeg, ['-y', '-v', 'error', '-i', a, '-vf', 'scale=iw*1.5:ih*1.5:flags=lanczos,unsharp=5:5:0.6:5:5:0.0', b], { windowsHide: true }); c.on('error', () => ok(buf));
+    c.on('exit', code => { let r = buf; try { if (code === 0 && fs.existsSync(b)) r = fs.readFileSync(b); fs.rmSync(dir, { recursive: true, force: true }); } catch {} ok(r); }); } catch { ok(buf); } });
+}
+// image -> real 3D model (.glb) of a product: your own command, or the bundled TripoSR add-on (install-3d-model.bat)
+const model3dCmd = () => { if (C.model3dCommand) return C.model3dCommand; const py = path.join(__dirname, 'triposr', 'venv', 'Scripts', 'python.exe'); return fs.existsSync(py) ? `"${py}" "${path.join(__dirname, 'model3d-triposr.py')}"` : ''; };
+const doModel3d = job => { const cmd = model3dCmd(); if (!cmd) throw new Error('No image-to-3D program is set up on this PC (run install-3d-model.bat in the worker folder).'); return viaCommand(cmd, S({ SEED: job.seed || 1 }), { IMAGE_FILE: job.image }, 'out.glb'); };
+const doImage0 = job => (has(C.imageWorkflow) ? viaComfyImage(job) : viaCommand(C.imageCommand, S({ PROMPT: job.prompt, NEGATIVE: job.negative, WIDTH: job.width, HEIGHT: job.height, SEED: job.seed }), { REF_FILE: (job.refs || [])[0] || '' }, 'out.png'));
+const doImage = async job => { const b = await doImage0(job); return job.upscale ? upscaleBuf(b) : b; };
 const doClip = job => (C.backend === 'command' ? viaCommand(C.command, S({ PROMPT: job.prompt, SECONDS: job.seconds, WIDTH: job.width, HEIGHT: job.height, SEED: job.seed }), job.image ? { IMAGE_FILE: job.image } : {}, 'out.mp4') : viaComfyClip(job));
 const doVoice = job => viaCommand(C.voiceCommand, S({ TEXT: job.text, VOICE_NAME: (job.voice || {}).name, GENDER: (job.voice || {}).gender, TONE: (job.voice || {}).tone, LANG: job.lang, SEED: job.seed }), {}, 'out.wav');
 const doMusic = job => viaCommand(C.musicCommand, S({ PROMPT: job.prompt, SECONDS: job.seconds, SEED: job.seed }), {}, 'out.wav');
@@ -123,7 +133,7 @@ async function doMotion(job) {
   } finally { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
 }
 const doAnim2d = job => require('./anim2d').make(job, { ffmpeg: C.ffmpeg, log: m => log('   ', m) }), doAnim3d = job => require('./anim3d').make(job, { ffmpeg: C.ffmpeg, log: m => log('   ', m) });
-const DO = { image: doImage, clip: doClip, voice: doVoice, music: doMusic, assemble: doAssemble, motion: doMotion, anim2d: doAnim2d, anim3d: doAnim3d };
+const DO = { image: doImage, clip: doClip, voice: doVoice, music: doMusic, assemble: doAssemble, motion: doMotion, anim2d: doAnim2d, anim3d: doAnim3d, model3d: doModel3d };
 async function loop() {
   const caps = capabilities(); log('Worker started. Desk:', C.desk, '· can make:', caps.join(', ') || 'nothing yet (see README.txt)');
   if (!caps.includes('assemble')) log('Note: ffmpeg was not found on this PC, so the final film is finished on the desk server instead (install ffmpeg here for better speed).');
