@@ -27,7 +27,10 @@ function motDraw() {
     <div class="an-step" style="margin-top:14px"><span>3</span> Format, length, music</div>
     <div class="row" style="gap:10px;flex-wrap:wrap">
      <div class="field"><label>Format</label><select id="mot-fmt"><option value="9:16">Vertical 9:16 (Reels, Shorts, Status)</option><option value="1:1">Square 1:1</option><option value="16:9">Wide 16:9 (YouTube)</option></select></div>
-     <div class="field"><label>Length</label><select id="mot-dur"><option>15</option><option selected>20</option><option>30</option></select></div>
+     <div class="field"><label>Length</label><select id="mot-dur"><option>10</option><option>15</option><option selected>20</option><option>30</option><option>45</option><option>60</option></select></div>
+     <div class="field"><label>Engine</label><select id="mot-eng"><option value="ae">After-Effects style motion graphics</option><option value="blender">Blender 3D commercial (needs Blender on the PC)</option><option value="cinematic">Blender CINEMATIC film: AI director + many shots + pro edit (slow, best)</option></select></div>
+     <label class="row" style="gap:6px;margin:4px 0"><input type="checkbox" id="mot-ai"> Let AI make a clean studio picture of the product first</label>
+     <label class="row" style="gap:6px;margin:4px 0"><input type="checkbox" id="mot-3d"> Build a 3D model of the product (Claude looks at the picture and Blender builds it; bottles, cans, jars, cups, boxes)</label>
      <div class="field"><label>Music</label><select id="mot-aud"><option value="">Built-in beat</option>${MOT.audio.map(a => `<option value="${esc(a.id)}">${esc(a.name || a.id)}</option>`).join('')}</select></div></div>
     <div class="hint">Cuts land on the beat of the music. Add songs in Trending videos → audio library.</div>
     <div class="an-step" style="margin-top:14px"><span>4</span> Your details on the video (optional)</div>
@@ -56,7 +59,7 @@ async function motProds() {
 const motSel = () => { const e = $('#mot-selc'); if (e) e.textContent = MOTSEL.size ? `${MOTSEL.size} selected: one video is made for each.` : 'Tick one or more products.'; };
 async function motGo() {
   if (!MOTSEL.size) return toast('Tick at least one product.');
-  const v = id => $('#' + id).value.trim(), b = { productIds: [...MOTSEL.keys()], style: MOTSTY, format: v('mot-fmt'), duration: +v('mot-dur'), audioId: v('mot-aud'), brand: v('mot-brand'), url: v('mot-url'), phone: v('mot-phone'), cta: v('mot-cta') };
+  const v = id => $('#' + id).value.trim(), b = { productIds: [...MOTSEL.keys()], style: MOTSTY, format: v('mot-fmt'), duration: +v('mot-dur'), engine: $('#mot-eng').value, aiImage: $('#mot-ai').checked, model3d: $('#mot-3d').checked, audioId: v('mot-aud'), brand: v('mot-brand'), url: v('mot-url'), phone: v('mot-phone'), cta: v('mot-cta') };
   for (const [k, id] of [['brand', 'mot-brand'], ['url', 'mot-url'], ['phone', 'mot-phone'], ['cta', 'mot-cta'], ['fmt', 'mot-fmt'], ['dur', 'mot-dur'], ['aud', 'mot-aud']]) motLS(k, v(id));
   try { MOT = await api('/social/motion/projects', { method: 'POST', body: b }); MOTSEL.clear(); $$('#mot-prods input').forEach(c => { c.checked = false; }); motSel(); motFill(); toast('Added. Your PC will make the video.'); } catch (e) { toast(e.message); }
 }
