@@ -977,6 +977,7 @@ async function api(req, res, url) {
       const st = require('./lib/studio'), ssub = sub.slice('/studio'.length); let sm; const fs = require('fs');
       try {
         if (ssub === '' && m === 'GET') return json(res, 200, st.status());
+        if (ssub === '/story' && m === 'POST') { try { return json(res, 200, await st.writeStory(await readJson(req, 50e3))); } catch (e) { return E(e); } }
         if (ssub === '/projects' && m === 'POST') return json(res, 200, st.create(await readJson(req, 200e3)));
         if ((sm = ssub.match(/^\/projects\/(\w+)$/))) {
           if (m === 'GET') return json(res, 200, st.get(sm[1]));
@@ -984,7 +985,10 @@ async function api(req, res, url) {
           if (m === 'DELETE') return json(res, 200, st.remove(sm[1]));
         }
         if ((sm = ssub.match(/^\/projects\/(\w+)\/plan$/)) && m === 'POST') { await readJson(req); return json(res, 200, await st.makePlan(sm[1])); }
-        if ((sm = ssub.match(/^\/projects\/(\w+)\/run$/)) && m === 'POST') { const b = await readJson(req); return json(res, 200, st.run(sm[1], Array.isArray(b.steps) ? b.steps : [], { force: Array.isArray(b.force) ? b.force : [], only: b.only })); }
+        if ((sm = ssub.match(/^\/projects\/(\w+)\/run$/)) && m === 'POST') { const b = await readJson(req); return json(res, 200, st.run(sm[1], Array.isArray(b.steps) ? b.steps : [], { force: Array.isArray(b.force) ? b.force : [], only: b.only, preview: !!b.preview })); }
+        if ((sm = ssub.match(/^\/projects\/(\w+)\/direct$/)) && m === 'POST') { const b = await readJson(req); try { return json(res, 200, await st.direct(sm[1], b.i, b.note, b.mode === 'preview' ? 'preview' : 'make')); } catch (e) { return E(e); } }
+        if ((sm = ssub.match(/^\/projects\/(\w+)\/director$/)) && m === 'POST') { const b = await readJson(req); return json(res, 200, st.setDirector(sm[1], b.note)); }
+        if ((sm = ssub.match(/^\/projects\/(\w+)\/pick$/)) && m === 'POST') { const b = await readJson(req); try { return json(res, 200, st.pick(sm[1], b.i, b.name)); } catch (e) { return E(e); } }
         if ((sm = ssub.match(/^\/projects\/(\w+)\/approve$/)) && m === 'POST') { const b = await readJson(req); return json(res, 200, st.approve(sm[1], b.i, b.ok)); }
         if ((sm = ssub.match(/^\/projects\/(\w+)\/lock$/)) && m === 'POST') { const b = await readJson(req); return json(res, 200, st.lock(sm[1], String(b.name || ''), b.on)); }
         if ((sm = ssub.match(/^\/projects\/(\w+)\/stop$/)) && m === 'POST') { await readJson(req); return json(res, 200, st.stop(sm[1])); }
@@ -1019,6 +1023,8 @@ async function api(req, res, url) {
       if (tsub === '' && m === 'GET') return json(res, 200, { ...tv.status(), history: tv.history() });
       if (tsub === '' && m === 'PUT') { try { return json(res, 200, tv.setConfig(await readJson(req))); } catch (e) { return E(e); } }
       if (tsub === '/topics' && m === 'GET') { try { return json(res, 200, { topics: await tv.trends(url.searchParams.get('country') || '') }); } catch (e) { return E(e); } }
+      if (tsub === '/post' && m === 'POST') { try { const b = await readJson(req); await tv.postWaiting(String(b.id || '')); return json(res, 200, { ...tv.status(), history: tv.history() }); } catch (e) { return E(e); } }
+      if (tsub === '/discard' && m === 'POST') { try { const b = await readJson(req); tv.discardWaiting(String(b.id || '')); return json(res, 200, { ...tv.status(), history: tv.history() }); } catch (e) { return E(e); } }
       if (tsub === '/run' && m === 'POST') { try { const b = await readJson(req); return json(res, 200, { done: await tv.runNow(Math.min(3, Math.max(1, +b.n || 1))), ...tv.status(), history: tv.history() }); } catch (e) { return E(e); } }
       if (tsub === '/audio' && m === 'POST') { let buf; try { buf = await readBody(req, 26e6); } catch { return json(res, 413, { error: 'The audio file must be under 25 MB.' }); } try { return json(res, 200, tv.audioSave(buf, url.searchParams.get('name'))); } catch (e) { return E(e); } }
       let am; if ((am = tsub.match(/^\/audio\/([a-z0-9]+)$/)) && m === 'DELETE') { try { return json(res, 200, tv.audioDelete(am[1])); } catch (e) { return E(e); } }
