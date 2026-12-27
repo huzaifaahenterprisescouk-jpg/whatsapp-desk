@@ -977,6 +977,7 @@ async function api(req, res, url) {
       const st = require('./lib/studio'), ssub = sub.slice('/studio'.length); let sm; const fs = require('fs');
       try {
         if (ssub === '' && m === 'GET') return json(res, 200, st.status());
+        if (ssub === '/autopilot' && m === 'POST') { try { return json(res, 200, await st.autopilot(await readJson(req, 50e3))); } catch (e) { return E(e); } }
         if (ssub === '/story' && m === 'POST') { try { return json(res, 200, await st.writeStory(await readJson(req, 50e3))); } catch (e) { return E(e); } }
         if (ssub === '/projects' && m === 'POST') return json(res, 200, st.create(await readJson(req, 200e3)));
         if ((sm = ssub.match(/^\/projects\/(\w+)$/))) {
