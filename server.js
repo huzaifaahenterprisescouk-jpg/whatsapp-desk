@@ -152,7 +152,7 @@ async function api(req, res, url) {
     if (p === '/api/gpu/next' && m === 'GET') { const j = await g.next(20000, caps.length ? caps : ['clip']); return json(res, 200, { job: j }); }
     if ((gm = p.match(/^\/api\/gpu\/result\/(\w+)$/)) && m === 'POST') { let buf; try { buf = await readBody(req, 200e6); } catch { return json(res, 413, { error: 'Video too large' }); } try { if (buf.length < 1000) throw new Error('Empty video'); g.finish(gm[1], buf); return json(res, 200, { ok: true }); } catch (e) { return json(res, 400, { error: e.message }); } }
     if ((gm = p.match(/^\/api\/gpu\/meta\/(\w+)$/)) && m === 'POST') { const b = await readJson(req, 4e6).catch(() => ({})); g.setMeta(gm[1], b.meta); return json(res, 200, { ok: true }); }
-    if ((gm = p.match(/^\/api\/gpu\/asset\/(\w+)\/([\w.-]+)$/)) && m === 'GET') { const f = require('./lib/studio').filePath(gm[1], gm[2]) || require('./lib/motion').filePath(gm[1], gm[2]); if (!f) return json(res, 404, { error: 'Not found' }); const st = require('fs').statSync(f); res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': st.size }); return require('fs').createReadStream(f).pipe(res); }
+    if ((gm = p.match(/^\/api\/gpu\/asset\/(\w+)\/([\w.-]+)$/)) && m === 'GET') { const f = require('./lib/studio').filePath(gm[1], gm[2]) || require('./lib/motion').filePath(gm[1], gm[2]) || require('./lib/promo').filePath(gm[1], gm[2]); if (!f) return json(res, 404, { error: 'Not found' }); const st = require('fs').statSync(f); res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': st.size }); return require('fs').createReadStream(f).pipe(res); }
     if ((gm = p.match(/^\/api\/gpu\/fail\/(\w+)$/)) && m === 'POST') { const b = await readJson(req).catch(() => ({})); g.failJob(gm[1], b.error); return json(res, 200, { ok: true }); }
     return json(res, 404, { error: 'Not found' });
   }
@@ -1019,6 +1019,49 @@ async function api(req, res, url) {
       } catch (e) { return E(e); }
       return json(res, 404, { error: 'Not found' });
     }
+    if (sub.startsWith('/marketing')) { // the AI marketing team: daily meeting on the free AI credit
+      const mk = require('./lib/marketing'), msub = sub.slice('/marketing'.length);
+      if (msub === '' && m === 'GET') return json(res, 200, mk.status());
+      if (msub === '' && m === 'PUT') { try { return json(res, 200, mk.setConfig(await readJson(req))); } catch (e) { return E(e); } }
+      if (msub === '/run' && m === 'POST') { try { return json(res, 200, await mk.meeting({ force: true })); } catch (e) { return E(e); } }
+      if (msub === '/approve' && m === 'POST') { try { const b = await readJson(req); return json(res, 200, b.all ? mk.approveAll() : mk.approve(String(b.id || ''))); } catch (e) { return E(e); } }
+      if (msub === '/discard' && m === 'POST') { try { const b = await readJson(req); return json(res, 200, mk.discard(String(b.id || ''))); } catch (e) { return E(e); } }
+      if (msub === '/growth' && m === 'GET') { try { return json(res, 200, await mk.growth({ refresh: /refresh=1/.test(req.url) })); } catch (e) { return E(e); } }
+      if (msub === '/seo' && m === 'POST') { try { const b = await readJson(req); return json(res, 200, await mk.seoFor(+b.productId)); } catch (e) { return E(e); } }
+      if (msub.startsWith('/ads')) { const ad = require('./lib/ads'), a = msub.slice(4), b = m === 'GET' ? {} : await readJson(req); try {
+        if (a === '' && m === 'GET') return json(res, 200, ad.status()); if (a === '' && m === 'PUT') return json(res, 200, ad.setConfig(b)); if (a === '/test' && m === 'POST') return json(res, 200, await ad.test());
+        if (a === '/plan' && m === 'POST') return json(res, 200, await ad.plan(b)); if (a === '/plans' && m === 'GET') return json(res, 200, ad.drafts()); if (a === '/launch' && m === 'POST') return json(res, 200, await ad.launchMeta(String(b.planId || ''), { live: !!b.live }));
+        if (a === '/status' && m === 'POST') return json(res, 200, await ad.setStatus(String(b.id || ''), String(b.status || ''))); if (a === '/optimise' && m === 'POST') return json(res, 200, await ad.optimise({ apply: b.apply !== false }));
+      } catch (e) { return E(e); } return json(res, 404, { error: 'Not found' }); }
+      if (msub.startsWith('/agent')) { const ag = require('./lib/mskills'), a = msub.slice(6), b = m === 'GET' ? {} : await readJson(req); try {
+        if (a === '' && m === 'GET') return json(res, 200, ag.status()); if (a.startsWith('/skill') && m === 'GET') return json(res, 200, ag.get(decodeURIComponent((/name=([^&]+)/.exec(req.url) || [])[1] || '')));
+        if (a === '/run' && m === 'POST') return json(res, 200, await ag.run(b)); if (a === '/brief' && m === 'PUT') return json(res, 200, { brief: ag.setBrief(b.brief) }); if (a === '/brief/draft' && m === 'POST') return json(res, 200, { brief: await ag.draftBrief() });
+      } catch (e) { return E(e); } return json(res, 404, { error: 'Not found' }); }
+      if (msub.startsWith('/agency')) { const ay = require('./lib/agency'), a = msub.slice(7), b = m === 'GET' ? {} : await readJson(req); try {
+        if (a === '' && m === 'GET') return json(res, 200, ay.status()); if (a.startsWith('/get') && m === 'GET') { const g = ay.get(decodeURIComponent((/id=([^&]+)/.exec(req.url) || [])[1] || '')); return json(res, 200, { id: g.id, name: g.name, emoji: g.emoji, label: g.label, description: g.description, body: g.body }); }
+        if (a === '/run' && m === 'POST') return json(res, 200, await ay.run(b)); if (a === '/check' && m === 'POST') return json(res, 200, await ay.check()); if (a === '/update' && m === 'POST') return json(res, 200, await ay.update());
+      } catch (e) { return E(e); } return json(res, 404, { error: 'Not found' }); }
+      if (msub === '/report' && m === 'GET') { try { const q = new URLSearchParams(req.url.split('?')[1] || ''); return json(res, 200, await require('./lib/mktreport').build(q.get('period') || 'week', { refresh: q.get('refresh') === '1' })); } catch (e) { return E(e); } }
+      if (msub === '/autopilot' && m === 'POST') { try { return json(res, 200, await mk.runAutopilot()); } catch (e) { return E(e); } }
+      return json(res, 404, { error: 'Not found' });
+    }
+    if (sub.startsWith('/promo')) { // PROMO STUDIO: script → approve → HTML page → PC renders stills, draft, final
+      const pr = require('./lib/promo'), psub = sub.slice('/promo'.length); let pm;
+      try {
+        if (psub === '' && m === 'GET') return json(res, 200, pr.status());
+        if (psub === '/look' && m === 'PUT') return json(res, 200, pr.setLook(await readJson(req)));
+        if (psub === '/projects' && m === 'POST') return json(res, 200, pr.create(await readJson(req, 200e3)));
+        if ((pm = psub.match(/^\/projects\/(\w+)$/))) { if (m === 'GET') return json(res, 200, pr.get(pm[1])); if (m === 'DELETE') return json(res, 200, pr.remove(pm[1])); }
+        if ((pm = psub.match(/^\/projects\/(\w+)\/(approve|stage|feedback|script)$/)) && (m === 'POST' || m === 'PUT')) { const b = await readJson(req, 400e3); if (pm[2] === 'approve') return json(res, 200, pr.approve(pm[1], b)); if (pm[2] === 'stage') return json(res, 200, pr.stage(pm[1], b.stage)); if (pm[2] === 'feedback') return json(res, 200, pr.feedback(pm[1], b.note)); return json(res, 200, pr.editScript(pm[1], b.script)); }
+        if ((pm = psub.match(/^\/projects\/(\w+)\/file\/([\w.-]+)$/)) && m === 'GET') {
+          const f = pr.filePath(pm[1], pm[2]); if (!f || !/\.(mp4|jpg|html)$/.test(pm[2])) return json(res, 404, { error: 'Not found' }); const size = fs.statSync(f).size, mime = pm[2].endsWith('.mp4') ? 'video/mp4' : pm[2].endsWith('.html') ? 'text/html; charset=utf-8' : 'image/jpeg';
+          const dl = url.searchParams.get('dl') === '1' ? { 'Content-Disposition': `attachment; filename="${pm[2]}"` } : {}, rg = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+          if (rg) { const a = rg[1] === '' ? Math.max(0, size - +rg[2]) : +rg[1], z = rg[1] !== '' && rg[2] !== '' ? Math.min(size - 1, +rg[2]) : size - 1; if (a > z || a >= size) { res.writeHead(416, { 'Content-Range': 'bytes */' + size }); return res.end(); } res.writeHead(206, { 'Content-Type': mime, 'Content-Range': `bytes ${a}-${z}/${size}`, 'Content-Length': z - a + 1, 'Accept-Ranges': 'bytes', ...dl }); return fs.createReadStream(f, { start: a, end: z }).pipe(res); }
+          res.writeHead(200, { 'Content-Type': mime, 'Content-Length': size, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', ...dl }); return fs.createReadStream(f).pipe(res);
+        }
+      } catch (e) { return E(e); }
+      return json(res, 404, { error: 'Not found' });
+    }
     if (sub.startsWith('/trend')) { // trending auto-videos: country + city once, the desk makes and posts the videos by itself
       const tv = require('./lib/trendvideo'), tsub = sub.slice('/trend'.length);
       if (tsub === '' && m === 'GET') return json(res, 200, { ...tv.status(), history: tv.history() });
@@ -1591,7 +1634,7 @@ http.createServer({ maxHeaderSize: 65536, requestTimeout: 0 }, async (req, res) 
   link.start();
   // The background jobs used to all start in the same second: every sheet, the DC index, the mailbox and the reports read and parse their big files together, and the memory of all of them
   // was needed at once (the NAS can then stop the app for using too much). Now they start one after another, a few seconds apart.
-  [() => sync.start(), () => itemidx.start(), () => inbox.start(), () => require('./lib/automail').start(), () => retail.start(), () => erp.start(), () => require('./lib/erplink').start(), () => erpdocs.start(), () => reports.start(), () => daily.start(), () => pofollow.start(), () => woo.start(), () => qbo.start(), () => social.start(), () => require('./lib/trendvideo').start(), () => require('./lib/studio').startAuto(), () => require('./lib/animeseries').start(), () => wapost.start()]
+  [() => sync.start(), () => itemidx.start(), () => inbox.start(), () => require('./lib/automail').start(), () => retail.start(), () => erp.start(), () => require('./lib/erplink').start(), () => erpdocs.start(), () => reports.start(), () => daily.start(), () => pofollow.start(), () => woo.start(), () => qbo.start(), () => social.start(), () => require('./lib/trendvideo').start(), () => require('./lib/marketing').start(), () => require('./lib/ads').start(), () => require('./lib/agency').start(), () => require('./lib/studio').startAuto(), () => require('./lib/animeseries').start(), () => wapost.start()]
     .forEach((f, i) => setTimeout(() => { try { f(); } catch (e) { console.error('start failed:', e && e.message); } }, i * 6000));
   console.log(`\n  WhatsApp Desk running at http://localhost:${cfg.port}`);
   console.log(`  Mode: ${{ cloud: 'LIVE (WhatsApp Cloud API connected)', link: 'LINKED PHONE (WhatsApp Web style, see Settings)', demo: 'DEMO (no WhatsApp yet: use Settings → WhatsApp connection, or the Test Phone)' }[wa.mode()]}`);
