@@ -1,0 +1,1 @@
+Agent personalities from 'The Agency' by Michael Sitarzewski (https://github.com/msitarzewski/agency-agents), MIT licence (LICENSE). Unchanged copies.
