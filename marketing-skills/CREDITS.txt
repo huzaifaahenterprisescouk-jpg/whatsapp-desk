@@ -1,0 +1,2 @@
+These marketing playbooks come from "Marketing Skills for AI Agents" by Corey Haines (https://github.com/coreyhaines31/marketingskills), MIT licence (see LICENSE).
+The desk's Marketing Agent reads them as its knowledge base. Files here are unchanged copies (SKILL.md and references/*.md only).
