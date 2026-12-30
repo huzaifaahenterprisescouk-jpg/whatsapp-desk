@@ -1,0 +1,132 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#000}canvas{display:block}</style><canvas id="c"></canvas>
+<script>
+// Product motion-graphics scene: every frame is a pure function of time t (deterministic, so the renderer can step through the film frame by frame).
+// Shot "recipes" (opening, product pop, 3D turntable, feature cards, price slam, spotlight sweep, kinetic words, call to action) are drawn with Canvas2D.
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'); let SB, IMG, W, H, U, BW, T = [], BEATS = [], PAL, DOM = null;
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), lerp = (a, b, t) => a + (b - a) * t;
+const eo3 = t => 1 - Math.pow(1 - clamp(t), 3), eio = t => { t = clamp(t); return t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
+const eob = t => { t = clamp(t); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+const rnd = s => { let x = Math.sin(s * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const FONT = "'Segoe UI','Helvetica Neue',Arial,'Noto Sans',sans-serif";
+function hex(c, a = 1) { const m = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(c || ''); return m ? `rgba(${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)},${a})` : c; }
+function pulse(t) { let b = -1; for (const x of BEATS) { if (x <= t) b = x; else break; } return b < 0 ? 0 : Math.exp(-7 * (t - b)); }
+function rr(x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function fit(str, maxW, size, weight = 800) { ctx.font = `${weight} ${size}px ${FONT}`; while (ctx.measureText(str).width > maxW && size > 12) { size -= 2; ctx.font = `${weight} ${size}px ${FONT}`; } return size; }
+function wrapText(str, maxW, size, weight = 800) { ctx.font = `${weight} ${size}px ${FONT}`; const w = String(str).split(/\s+/), out = []; let c = ''; for (const x of w) { if (ctx.measureText((c + ' ' + x).trim()).width > maxW && c) { out.push(c); c = x; } else c = (c + ' ' + x).trim(); } if (c) out.push(c); return out; }
+function txt(s, x, y, size, o = {}) { ctx.save(); ctx.font = `${o.weight || 800} ${size}px ${FONT}`; ctx.textAlign = o.align || 'center'; ctx.textBaseline = o.base || 'middle'; ctx.globalAlpha *= o.alpha == null ? 1 : o.alpha; if (o.glow) { ctx.shadowColor = o.glow; ctx.shadowBlur = size * .5; } ctx.fillStyle = o.color || PAL.text; if (o.rot) { ctx.translate(x, y); ctx.rotate(o.rot); x = 0; y = 0; } if (o.sc) { ctx.translate(x, y); ctx.scale(o.sc, o.sc); x = 0; y = 0; } ctx.fillText(s, x, y); ctx.restore(); }
+
+// ---- product picture ----
+function drawImgFit(img, x, y, w, h, pad = 0) { const s = Math.min((w - pad * 2) / img.width, (h - pad * 2) / img.height), dw = img.width * s, dh = img.height * s; ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh); }
+function card(cx, cy, w, h, o = {}) {                     // the product on a soft white card with shadow (works for any photo background)
+  ctx.save(); ctx.translate(cx, cy); if (o.rot) ctx.rotate(o.rot); const sc = o.sc == null ? 1 : o.sc; ctx.scale(sc, sc); ctx.globalAlpha *= o.alpha == null ? 1 : o.alpha;
+  ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = w * .09; ctx.shadowOffsetY = w * .04; rr(-w / 2, -h / 2, w, h, w * .06); ctx.fillStyle = PAL.card; ctx.fill(); ctx.shadowColor = 'transparent';
+  ctx.save(); rr(-w / 2, -h / 2, w, h, w * .06); ctx.clip(); if (IMG) drawImgFit(IMG, -w / 2, -h / 2, w, h, w * .06); ctx.restore();
+  if (o.shine != null) { ctx.save(); rr(-w / 2, -h / 2, w, h, w * .06); ctx.clip(); const gx = lerp(-w, w, o.shine), g = ctx.createLinearGradient(gx - w * .15, -h / 2, gx + w * .15, h / 2); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.5, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = g; ctx.fillRect(-w / 2, -h / 2, w, h); ctx.restore(); }
+  ctx.restore();
+}
+function turntable(cx, cy, w, h, th, o = {}) {              // the picture turning in perspective, drawn in thin vertical strips
+  const N = 72, f = 3.2, ca = Math.cos(th), sa = Math.sin(th); ctx.save(); ctx.globalAlpha *= o.alpha == null ? 1 : o.alpha;
+  const img = IMG, cw = w, ch = h; let first = true;
+  for (let i = 0; i < N; i++) {
+    const u0 = i / N * 2 - 1, u1 = (i + 1) / N * 2 - 1, p = u => { const x = u * ca, z = u * sa; const s = f / (f - z); return [x * s * cw / 2, s]; }, [x0, s0] = p(u0), [x1, s1] = p(u1);
+    const sh = ch * (s0 + s1) / 2, dx = cx + Math.min(x0, x1), dw = Math.abs(x1 - x0) + 1;
+    ctx.save(); ctx.beginPath(); ctx.rect(dx, cy - sh / 2, dw, sh); ctx.clip(); ctx.fillStyle = PAL.card; ctx.fillRect(dx, cy - sh / 2, dw, sh);
+    if (img) { const sx = (i / N) * img.width; const fl = ca < 0; ctx.drawImage(img, fl ? img.width - sx - img.width / N : sx, 0, img.width / N + .5, img.height, dx, cy - sh / 2, dw, sh); }
+    const shade = .5 + .5 * Math.abs(ca) * (1 - .25 * (u0 + 1)); ctx.fillStyle = `rgba(0,0,0,${(1 - shade) * .6})`; ctx.fillRect(dx, cy - sh / 2, dw, sh); ctx.restore();
+  }
+  if (o.reflect) { ctx.save(); ctx.translate(0, cy * 2 + h * 1.02); ctx.scale(1, -1); ctx.globalAlpha *= .22; const g = ctx.createLinearGradient(0, cy + h / 2, 0, cy + h * 1.0); ctx.restore(); }
+  ctx.restore();
+}
+
+// ---- backgrounds ----
+function background(t) {
+  const a = t * .12, g = ctx.createLinearGradient(W / 2 + Math.cos(a) * W, H / 2 + Math.sin(a) * H, W / 2 - Math.cos(a) * W, H / 2 - Math.sin(a) * H); g.addColorStop(0, PAL.bg1); g.addColorStop(1, PAL.bg2); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const k = SB.pattern;
+  if (k === 'grid') { ctx.save(); ctx.strokeStyle = hex(PAL.acc, .13); ctx.lineWidth = 2; const s = U * 90, off = (t * 40) % s; ctx.beginPath(); for (let x = -s; x < W + s; x += s) { ctx.moveTo(x + off, 0); ctx.lineTo(x + off, H); } for (let y = -s; y < H + s; y += s) { ctx.moveTo(0, y + off); ctx.lineTo(W, y + off); } ctx.stroke(); ctx.restore(); }
+  else if (k === 'rays') { ctx.save(); ctx.translate(W / 2, H * .45); ctx.rotate(t * .07); for (let i = 0; i < 14; i++) { ctx.rotate(Math.PI * 2 / 14); ctx.fillStyle = hex(PAL.acc, .05); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(W, -W * .09); ctx.lineTo(W, W * .09); ctx.fill(); } ctx.restore(); }
+  else if (k === 'dots') { ctx.save(); ctx.fillStyle = hex(PAL.acc, .12); const s = U * 60; for (let y = 0; y < H + s; y += s) for (let x = 0; x < W + s; x += s) { ctx.beginPath(); ctx.arc(x + ((y / s) % 2) * s / 2 + Math.sin(t + y) * 4, y, U * 4, 0, 7); ctx.fill(); } ctx.restore(); }
+  for (let i = 0; i < 22; i++) { const r = rnd(i + 1), s = U * (10 + r * 38), x = (rnd(i + 50) * W + Math.sin(t * .4 + i) * U * 30) % W, y = (H + s * 2 - ((t * U * (14 + r * 30) + rnd(i + 90) * H) % (H + s * 2))); ctx.fillStyle = hex(i % 2 ? PAL.acc : PAL.acc2, .06 + r * .1); ctx.beginPath(); ctx.arc(x, y, s, 0, 7); ctx.fill(); }
+}
+function post(t) {                                         // the filmed look: soft glow, vignette, grain
+  if (SB.glow) { ctx.save(); ctx.globalCompositeOperation = 'screen'; ctx.globalAlpha = .28 + pulse(t) * .12; ctx.filter = `blur(${Math.round(U * 14)}px) brightness(1.2)`; ctx.drawImage(cv, 0, 0); ctx.restore(); }
+  const v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35, W / 2, H / 2, Math.max(W, H) * .78); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, `rgba(0,0,0,${SB.vignette == null ? .45 : SB.vignette})`); ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+  if (SB.grain) { ctx.save(); ctx.globalAlpha = .05; const n = 160; for (let i = 0; i < n; i++) { ctx.fillStyle = rnd(i + Math.floor(t * 24) * 7) > .5 ? '#fff' : '#000'; ctx.fillRect(rnd(i * 3 + Math.floor(t * 24)) * W, rnd(i * 5 + 1 + Math.floor(t * 24)) * H, U * 2, U * 2); } ctx.restore(); }
+}
+function rings(cx, cy, t, col) { ctx.save(); ctx.lineWidth = U * 5; for (const b of BEATS) { const d = t - b; if (d < 0 || d > 1.1) continue; ctx.strokeStyle = hex(col || PAL.acc, (1 - d / 1.1) * .55); ctx.beginPath(); ctx.arc(cx, cy, U * 150 + d * U * 520, 0, 7); ctx.stroke(); } ctx.restore(); }
+
+// ---- the shot recipes: (u = seconds into the shot, d = shot length, t = film time) ----
+const R = {
+  title(u, d, t) {
+    const lines = SB.lines || [SB.name], fs = U * 118, y0 = H * .36 - (lines.length - 1) * fs * .55;
+    txt((SB.brand || '').toUpperCase(), W / 2, H * .15, U * 34, { color: PAL.acc, alpha: eo3(u / .5), weight: 700 });
+    ctx.fillStyle = PAL.acc; ctx.fillRect(W / 2 - U * 80 * eo3((u - .1) / .6), H * .185, U * 160 * eo3((u - .1) / .6), U * 5);
+    lines.forEach((l, i) => { const k = eo3((u - .25 - i * .16) / .55), sz = fit(l, BW * .86, fs); ctx.save(); ctx.beginPath(); ctx.rect(0, y0 + i * fs * 1.1 - sz * .6, W, sz * 1.2); ctx.clip(); txt(l, W / 2, y0 + i * fs * 1.1 + (1 - k) * sz * 1.1, sz, { glow: hex(PAL.acc, .5) }); ctx.restore(); });
+    const k2 = eob((u - .9) / .7); card(W / 2, H * .68, BW * .5, BW * .5, { sc: k2, rot: (1 - k2) * -.25, shine: ((u - 1.4) / 1.2) });
+    const sw = ((u * .9) % 2) - .3; ctx.save(); ctx.globalCompositeOperation = 'screen'; const g = ctx.createLinearGradient(BW * sw - BW * .2, 0, BW * sw + BW * .2, H * .3); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.5, hex(PAL.acc, .22)); g.addColorStop(1, 'rgba(255,255,255,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.restore();
+  },
+  pop(u, d, t) {
+    rings(W / 2, H * .46, t); const k = eob(u / .7), fl = Math.sin(t * 2.2) * U * 12, sz = BW * .66 * (1 + pulse(t) * .035);
+    card(W / 2, H * .45 + fl, sz, sz, { sc: k, rot: (1 - k) * .3 + Math.sin(t * 1.3) * .02, shine: (u - .6) / 1.4 });
+    const nm = wrapText(SB.name, BW * .82, U * 64); nm.slice(0, 2).forEach((l, i) => txt(l, W / 2, H * .75 + i * U * 74, U * 64, { alpha: eo3((u - .5 - i * .12) / .5), glow: hex(PAL.acc, .4) }));
+    txt(SB.tag || '', W / 2, H * .86, U * 36, { color: PAL.acc, alpha: eo3((u - 1) / .5), weight: 600 });
+  },
+  orbit(u, d, t) {
+    const th = -.9 + u * 1.25 + Math.sin(u) * .1, k = eob(u / .6), w = BW * .62 * k; turntable(W / 2, H * .45, w, w, th, { alpha: clamp(u / .3) });
+    ctx.save(); ctx.translate(W / 2, H * .45); ctx.strokeStyle = hex(PAL.acc, .5); ctx.lineWidth = U * 4; ctx.beginPath(); ctx.ellipse(0, BW * .33, BW * .42, BW * .09, 0, 0, 7); ctx.stroke(); const a = u * 2.2; ctx.fillStyle = PAL.acc; ctx.shadowColor = PAL.acc; ctx.shadowBlur = U * 24; ctx.beginPath(); ctx.arc(Math.cos(a) * BW * .42, BW * .33 + Math.sin(a) * BW * .09, U * 11, 0, 7); ctx.fill(); ctx.restore();
+    txt(SB.name, W / 2, H * .79, fit(SB.name, BW * .84, U * 58), { alpha: eo3((u - .4) / .5) });
+    txt((SB.cats || '').toUpperCase(), W / 2, H * .85, U * 30, { color: PAL.acc, alpha: eo3((u - .7) / .5), weight: 600 });
+  },
+  features(u, d, t) {
+    const items = (SB.items || []).slice(0, 4), k = eob(u / .6); card(W / 2, H * .24, BW * .42, BW * .42, { sc: k, shine: (u - .5) / 1.2 });
+    items.forEach((s, i) => { const kk = eo3((u - .45 - i * .28) / .5), x = lerp(W * 1.1, W / 2, kk), y = H * .5 + i * U * 150, pw = BW * .86, ph = U * 112; ctx.save(); ctx.globalAlpha *= kk; rr(x - pw / 2, y - ph / 2, pw, ph, ph / 2); ctx.fillStyle = hex(PAL.card, .1); ctx.fill(); ctx.strokeStyle = hex(PAL.acc, .7); ctx.lineWidth = U * 3; ctx.stroke(); ctx.beginPath(); ctx.arc(x - pw / 2 + ph / 2, y, ph * .34, 0, 7); ctx.fillStyle = PAL.acc; ctx.fill(); ctx.strokeStyle = PAL.bg1; ctx.lineWidth = U * 7; ctx.lineCap = 'round'; const c = clamp((u - .6 - i * .28) / .3); ctx.beginPath(); ctx.moveTo(x - pw / 2 + ph * .33, y); ctx.lineTo(lerp(x - pw / 2 + ph * .33, x - pw / 2 + ph * .46, c), lerp(y, y + ph * .12, c)); if (c > .5) ctx.lineTo(x - pw / 2 + ph * .68, y - ph * .15); ctx.stroke(); ctx.restore(); ctx.save(); ctx.globalAlpha *= kk; const sz = fit(s, pw - ph * 1.4, U * 44, 700); txt(s, x - pw / 2 + ph * 1.05, y, sz, { align: 'left', weight: 700 }); ctx.restore(); });
+  },
+  price(u, d, t) {
+    const raw = String(SB.price || ''), m = /[\d][\d,]*(?:\.\d+)?/.exec(raw), k = eob(u / .5), hit = u > .25 ? 1 : 0;
+    rings(W / 2, H * .46, t, PAL.acc2); let shake = u > .25 && u < .55 ? Math.sin(u * 90) * U * 10 * (1 - (u - .25) / .3) : 0;
+    ctx.save(); ctx.translate(shake, 0); card(W / 2, H * .27, BW * .4, BW * .4, { sc: eob((u - .05) / .6), rot: -.06 });
+    txt(SB.priceLabel || 'ONLY', W / 2, H * .47, U * 44, { color: PAL.acc, alpha: eo3((u - .1) / .3), weight: 700 });
+    if (raw) { let s = raw; if (m) { const val = parseFloat(m[0].replace(/,/g, '')), cur = clamp(u / .9), shown = Math.round(val * eo3(cur)); s = raw.replace(m[0], shown.toLocaleString('en-US')); } const sz = fit(s, BW * .88, U * 190); txt(s, W / 2, H * .56, sz, { sc: .6 + .4 * k + pulse(t) * .03, glow: hex(PAL.acc2, .7), color: PAL.text }); }
+    ctx.restore(); if (hit) for (let i = 0; i < 34; i++) { const a = rnd(i) * 6.283, v = U * (260 + rnd(i + 9) * 520), z = u - .25; if (z < 0 || z > 1.1) continue; ctx.fillStyle = i % 3 ? PAL.acc : PAL.acc2; ctx.globalAlpha = 1 - z / 1.1; ctx.fillRect(W / 2 + Math.cos(a) * v * z, H * .56 + Math.sin(a) * v * z + z * z * U * 200, U * 14, U * 14); ctx.globalAlpha = 1; }
+    txt(SB.sub || '', W / 2, H * .78, U * 40, { alpha: eo3((u - .9) / .4), weight: 600 });
+  },
+  spot(u, d, t) {
+    ctx.fillStyle = 'rgba(0,0,0,.72)'; ctx.fillRect(0, 0, W, H); const sx = lerp(-BW * .2, BW * 1.2, eio(u / (d * .9))), cx = W / 2, reveal = 1 - clamp(Math.abs(sx - cx) / (BW * .5));
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; const g = ctx.createRadialGradient(sx, H * .5, 0, sx, H * .5, BW * .6); g.addColorStop(0, hex(PAL.acc, .45)); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(sx - U * 40, 0); ctx.lineTo(sx + U * 40, 0); ctx.lineTo(sx + BW * .55, H); ctx.lineTo(sx - BW * .55, H); ctx.fill(); ctx.restore();
+    card(W / 2, H * .44, BW * .62, BW * .62, { alpha: clamp(.25 + reveal), sc: .96 + reveal * .06 }); txt(SB.name, W / 2, H * .76, fit(SB.name, BW * .84, U * 60), { alpha: clamp(reveal * 1.4) }); txt(SB.tag || '', W / 2, H * .83, U * 36, { color: PAL.acc, alpha: clamp(reveal * 1.4), weight: 600 });
+  },
+  kinetic(u, d, t) {
+    const words = (SB.words && SB.words.length ? SB.words : String(SB.tag || SB.name).split(/\s+/)).slice(0, 6), per = BEATS.length > 3 ? null : d / words.length, big = U * 190;
+    let idx = 0; if (per) idx = Math.min(words.length - 1, Math.floor(u / per)); else { const t0 = t - u; idx = Math.max(0, Math.min(words.length - 1, BEATS.filter(b => b >= t0 - .01 && b <= t).length - 1)); }
+    const w = words[idx], local = per ? (u - idx * per) : (t - Math.max(t - u, BEATS.filter(b => b <= t).pop() || 0)), k = eob(local / .22);
+    txt(w.toUpperCase(), W / 2, H * .46, fit(w.toUpperCase(), BW * .9, big), { sc: .5 + .5 * k, rot: (idx % 2 ? 1 : -1) * .05 * (1 - k * .6), color: idx % 2 ? PAL.acc : PAL.text, glow: hex(PAL.acc, .6) });
+    words.forEach((_, i) => { ctx.fillStyle = i <= idx ? PAL.acc : hex(PAL.text, .25); ctx.fillRect(W / 2 - words.length * U * 22 + i * U * 44, H * .66, U * 32, U * 8); });
+    card(W / 2, H * .82, BW * .2, BW * .2, { sc: eob((u - .2) / .5) });
+  },
+  cta(u, d, t) {
+    rings(W / 2, H * .4, t, PAL.acc); card(W / 2, H * .36, BW * .52, BW * .52, { sc: eob(u / .6), shine: (u - .4) / 1.2 });
+    txt(SB.cta || 'Order now', W / 2, H * .62, fit(SB.cta || 'Order now', BW * .86, U * 84), { alpha: eo3((u - .3) / .4), glow: hex(PAL.acc, .5) });
+    const bw = BW * .62, bh = U * 118, bs = 1 + pulse(t) * .05 + Math.sin(t * 5) * .012, k = eob((u - .5) / .5); ctx.save(); ctx.translate(W / 2, H * .73); ctx.scale(bs * k, bs * k); rr(-bw / 2, -bh / 2, bw, bh, bh / 2); ctx.fillStyle = PAL.acc; ctx.shadowColor = PAL.acc; ctx.shadowBlur = U * 40; ctx.fill(); ctx.shadowBlur = 0; txt(SB.button || 'Shop now', 0, 0, fit(SB.button || 'Shop now', bw * .8, U * 50), { color: PAL.bg1 }); ctx.restore();
+    [SB.url, SB.phone].filter(Boolean).forEach((s, i) => txt(s, W / 2, H * .83 + i * U * 54, fit(s, BW * .86, U * 40), { alpha: eo3((u - .9 - i * .15) / .4), weight: 600 }));
+    txt((SB.brand || '').toUpperCase(), W / 2, H * .93, U * 32, { color: PAL.acc, alpha: eo3((u - 1.1) / .5), weight: 700 });
+  },
+};
+function transition(t) {                                   // between two shots: a wipe bar / white flash / push-zoom, centred on the cut
+  for (let i = 1; i < T.length; i++) { const c = T[i].start, w = .32, d = t - (c - w); if (d < 0 || d > w * 2) continue; const p = d / (w * 2), kind = SB.transition || 'wipe';
+    if (kind === 'flash') { ctx.fillStyle = `rgba(255,255,255,${Math.sin(p * Math.PI) * .85})`; ctx.fillRect(0, 0, W, H); }
+    else { const x = p < .5 ? lerp(-W, 0, eo3(p * 2)) : lerp(0, W, eo3(p * 2 - 1)); ctx.fillStyle = PAL.acc; ctx.fillRect(x, 0, W, H); ctx.fillStyle = PAL.acc2; ctx.fillRect(x + (p < .5 ? W * .98 : -W * .02), 0, W * .03, H); } }
+}
+window.frame = t => {
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.filter = 'none'; background(t);
+  const s = T.find(x => t >= x.start && t < x.start + x.sec) || T[T.length - 1], u = t - s.start, kick = 1 + pulse(t) * .012;
+  ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(kick, kick); ctx.translate(-W / 2, -H / 2);
+  const fo = clamp((s.start + s.sec - t) / .01); (R[s.recipe] || R.pop)(u, s.sec, t); ctx.restore(); transition(t); post(t);
+  const e = SB.total - t; if (t < .3) { ctx.fillStyle = `rgba(0,0,0,${1 - t / .3})`; ctx.fillRect(0, 0, W, H); } if (e < .4) { ctx.fillStyle = `rgba(0,0,0,${1 - e / .4})`; ctx.fillRect(0, 0, W, H); }
+};
+function dominant() { try { const c = document.createElement('canvas'); c.width = c.height = 24; const x = c.getContext('2d'); x.drawImage(IMG, 0, 0, 24, 24); const d = x.getImageData(0, 0, 24, 24).data; let r = 0, g = 0, b = 0, n = 0; for (let i = 0; i < d.length; i += 4) { const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]); if (mx - mn > 50 && mx > 70) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; } } if (n < 6) return null; const h = v => Math.round(v / n).toString(16).padStart(2, '0'); return '#' + h(r) + h(g) + h(b); } catch { return null; } }
+window.init = async (sb, imgUrl) => {
+  SB = sb; W = cv.width = sb.w; H = cv.height = sb.h; BW = W > H ? H * .62 : (W === H ? H * .8 : W); U = BW / 720; PAL = { ...sb.palette }; BEATS = sb.beats || [];
+  IMG = null; if (imgUrl) IMG = await new Promise(ok => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = imgUrl; });
+  if (IMG && sb.brandColor) { DOM = dominant(); if (DOM) PAL.acc = DOM; }
+  let c = 0; T = sb.shots.map(s => { const o = { ...s, start: c }; c += s.sec; return o; }); SB.total = c; return c;
+};
+</script>
